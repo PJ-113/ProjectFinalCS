@@ -5,18 +5,18 @@ import { usePushStatus } from "../pushStatus";
 import { t, provinceName } from "../i18n";
 import { provinceState } from "../provinces";
 
-// ตั้งใจ "ไม่ popup อัตโนมัติ" แบบ InstallPrompt.vue — การ์ดนี้ฝังอยู่กับเนื้อหาปกติของ NotificationsView.vue
-// (ไม่ใช่ fixed-position banner ลอยทับหน้าจอ) และต้องรอผู้ใช้กดปุ่มเองเท่านั้นถึงจะเรียก requestPermission()
-// เหตุผล: permission ขอซ้ำไม่ได้ง่ายๆถ้าโดนปฏิเสธ (ต่างจาก install prompt ที่ขอใหม่ได้เรื่อยๆ) และ iOS
-// บังคับต้องมาจาก user gesture อยู่แล้ว — logic สถานะอยู่ใน pushStatus.js (ใช้ร่วมกับสวิตช์ในหน้าตั้งค่า)
+// การ์ดนี้ไม่ popup เองแบบ InstallPrompt.vue แต่ฝังอยู่ในหน้า NotificationsView.vue
+// และจะขอ permission (requestPermission()) ก็ต่อเมื่อผู้ใช้กดปุ่มเองเท่านั้น
+// เพราะถ้าโดนปฏิเสธแล้วขอใหม่ยาก ต่างจากชวนติดตั้งที่ขอซ้ำได้ และ iOS ก็บังคับว่าต้องมาจากการกดของผู้ใช้อยู่แล้ว
+// logic สถานะอยู่ใน pushStatus.js ใช้ร่วมกับสวิตช์ในหน้าตั้งค่า
 const props = defineProps({
   province: { type: String, required: true },
 });
 
-// ที่เปิด/ปิดหลักอยู่ในหน้าตั้งค่า (SettingsView.vue) ที่เดียว — การ์ดนี้เป็นแค่ "ตัวชวนเปิด" ในหน้าแจ้งเตือน:
-// โชว์เฉพาะตอนยังไม่ได้เปิด (หรือเปิดไม่ได้ พร้อมเหตุผล) ถ้าเปิดอยู่แล้วไม่โชว์อะไรเลย และไม่มีปุ่มปิดที่นี่
-// ยกเว้นเพิ่งกดเปิดจากการ์ดนี้ในรอบนี้ จะโชว์ยืนยันสั้นๆ + บอกว่าปิดได้ที่หน้าตั้งค่า (ไม่ให้การ์ดหายไปเฉยๆ
-// จนผู้ใช้ไม่แน่ใจว่าเปิดสำเร็จไหม)
+// ที่เปิด/ปิดจริงอยู่ในหน้าตั้งค่า (SettingsView.vue) ที่เดียว การ์ดนี้แค่ชวนให้เปิดในหน้าแจ้งเตือน
+// แสดงเฉพาะตอนยังไม่เปิด (หรือเปิดไม่ได้ พร้อมบอกเหตุผล) ถ้าเปิดอยู่แล้วไม่แสดง และไม่มีปุ่มปิดที่นี่
+// ยกเว้นเพิ่งกดเปิดจากการ์ดนี้ จะแสดงข้อความยืนยันสั้นๆ และบอกว่าปิดได้ที่หน้าตั้งค่า
+// ไม่งั้นการ์ดหายไปเฉยๆ ผู้ใช้จะไม่แน่ใจว่าเปิดสำเร็จไหม
 const { status, busy, errorMsg, enable } = usePushStatus(() => props.province);
 const justEnabled = ref(false);
 
@@ -25,7 +25,7 @@ async function onEnable() {
   if (status.value === "subscribed") justEnabled.value = true;
 }
 
-// เดิมโชว์ slug ดิบ ("จังหวัดkhonkaen") — แปลงเป็นชื่อจังหวัดตามภาษาที่เลือก
+// เดิมแสดง slug ดิบ ("จังหวัดkhonkaen") ตอนนี้แปลงเป็นชื่อจังหวัดตามภาษาที่เลือก
 const provinceLabel = computed(() =>
   provinceName(provinceState.list.find((p) => p.province_en === props.province)) || props.province,
 );

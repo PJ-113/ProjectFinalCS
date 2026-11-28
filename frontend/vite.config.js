@@ -9,15 +9,15 @@ export default defineConfig({
   plugins: [
     vue(),
     VitePWA({
-      // injectManifest (ไม่ใช่ generateSW เดิม) เพราะต้องมี service worker ของเราเอง (src/sw.js) ที่รับ
-      // push/notificationclick event ได้ — generateSW ไม่เปิดช่องให้เขียน event listener เองแบบนี้
-      // (dry-run ยืนยันแล้วว่า precache manifest ออกมาเหมือนเดิมทุกไฟล์ ดู CHANGELOG ตอน Web Push)
+      // ใช้ injectManifest แทน generateSW เดิม เพราะต้องมี service worker ของเราเอง (src/sw.js)
+      // ที่รับ event push/notificationclick ได้ ซึ่ง generateSW ไม่ให้เขียนเอง
+      // (ลอง dry-run แล้ว รายการ precache ออกมาเหมือนเดิมทุกไฟล์)
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.js',
       injectManifest: {
-        // ไฟล์ขนาดใหญ่ (เช่น model-adjacent bundle, isaan boundary/mask JSON) เกิน default 2MB ของ
-        // injectManifest ถ้าไม่ขยายจะ build fail แบบเงียบๆตอนรายการไฟล์ใหญ่กว่า limit
+        // ไฟล์ใหญ่ (เช่น JSON ขอบเขตจังหวัดอีสาน) เกินค่าเริ่มต้น 2MB ของ injectManifest
+        // ถ้าไม่ขยายไว้ build จะพังแบบไม่บอก
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
       registerType: 'autoUpdate',
@@ -37,11 +37,11 @@ export default defineConfig({
           { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      // หมายเหตุ: ไม่มี key `workbox` อีกแล้ว (เป็น option เฉพาะ generateSW) — OSM tile caching +
-      // /api navigateFallback denylist ที่เคยอยู่ตรงนี้ ย้ายไปเขียนเองใน src/sw.js แทน
-      // (เคยเปิด devOptions.enabled ไว้เผื่อทดสอบ sw.js ผ่าน `npm run dev` แต่ไม่เคยได้ใช้จริง — ตอนทดสอบ
-      // Web Push ทั้งหมดทำผ่าน `npm run build` + Flask serve ตรงๆ เท่านั้น พอเปิดจริงกลับทำให้ ServiceWorker
-      // registration พังใน dev mode ปกติ เอาออกเพราะไม่คุ้มและไม่จำเป็น)
+      // ไม่มี key `workbox` แล้ว (ใช้ได้กับ generateSW อย่างเดียว) การ cache tile ของ OSM
+      // และการไม่ทำ navigateFallback กับ /api ที่เคยอยู่ตรงนี้ ย้ายไปเขียนเองใน src/sw.js
+      // เคยเปิด devOptions.enabled ไว้ทดสอบ sw.js ผ่าน `npm run dev` แต่ไม่เคยได้ใช้
+      // เพราะทดสอบ Web Push ผ่าน `npm run build` แล้วให้ Flask เสิร์ฟทั้งหมด พอเปิดไว้กลับทำให้
+      // ServiceWorker registration พังในโหมด dev เลยเอาออก
     }),
   ],
   resolve: {

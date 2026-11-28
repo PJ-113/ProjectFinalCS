@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from datetime import timedelta
 from functools import wraps
+from urllib.parse import quote
 
 import numpy as np
 import pandas as pd
@@ -44,18 +45,16 @@ PROVINCE_REGISTRY_PATH = "data/province_station_registry.json"
 
 USE_TIMESTAMP_OFFSET = True
 OFFSET_FUTURE_TOLERANCE_H = 1
-# OpenAQ v3 คืน period.datetimeFrom (ต้นช่วง 1 ชม.) เป็นตัว datetime_utc ที่ build_feature_row()/
-# fetch_recent_pm25_openaq() ใช้ทั้งหมด (คงไว้แบบนี้ต่อไป ห้ามเปลี่ยน — ต้องสม่ำเสมอกับตอนเทรนที่ใช้
-# datetimeFrom เหมือนกัน) แต่ค่าของจุดนั้นเป็นค่าเฉลี่ยเคลื่อนที่ 24 ชม.ที่จบ ณ period.datetimeTo (=
-# datetimeFrom + 1h) ซึ่งเป็นแบบแผนเดียวกับที่เว็บ explore.openaq.org ใช้ติดป้ายจุด (ยืนยันแล้ว: ค่าเดียวกัน
-# ของเราติดป้าย 18:00 เว็บเขาติดป้าย 19:00 เป๊ะ ต่างกันคงที่ 1 ชม.) ค่านี้ใช้ "เฉพาะตอนแปลงเป็นข้อความเวลาโชว์
-# ผู้ใช้" เท่านั้น (ดู build_hourly_timeline()/get_forecast()) ห้ามใช้ปรับ latest_time ที่ป้อนเข้า feature
-# engineering/DB logging/backfill มิฉะนั้นจะเกิด train/serve skew
+# OpenAQ ใช้ period.datetimeFrom (ต้นชั่วโมง) เป็น datetime_utc ทั้งระบบ ห้ามเปลี่ยน เพราะตอนเทรนก็ใช้แบบนี้
+# แต่ค่าของจุดนั้นคือค่าเฉลี่ย 24 ชม. ที่จบตอน datetimeTo ซึ่งช้ากว่า 1 ชม. เว็บ explore.openaq.org ก็ติดป้าย
+# แบบนั้น เทียบแล้วค่าเดียวกัน เราติด 18:00 เว็บเขาติด 19:00
+# ค่านี้ใช้แค่ตอนแปลงเป็นเวลาที่โชว์ผู้ใช้ (build_hourly_timeline(), get_forecast()) ห้ามเอาไปปรับ latest_time
+# ที่ใช้สร้าง feature, ลง DB หรือ backfill ไม่งั้นข้อมูลตอนใช้งานจะไม่ตรงกับตอนเทรน
 OPENAQ_DISPLAY_LABEL_SHIFT_H = 1
 HIGH_POLLUTION_THRESHOLD = 37.5  # ค่าเดียวกันทุกจังหวัด (มาตรฐาน คพ. ไม่ใช่ค่าที่ผูกกับโมเดล)
-# ต้องรัน `npm run build` ใน frontend/ ก่อน ถึงจะมีโฟลเดอร์นี้ 
+# ต้องรัน `npm run build` ใน frontend/ ก่อน โฟลเดอร์นี้ถึงจะมี
 FRONTEND_DIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "frontend", "dist")
-DEBUG = True  # อ่านค่าคงที่นี้เสมอ ห้ามใช้ app.debug แทน เพราะ app.debug ยังไม่ถูก set จนกว่าจะเรียก app.run()
+DEBUG = True  # ใช้ค่าคงที่นี้เสมอ อย่าใช้ app.debug เพราะมันยังไม่ถูกตั้งจนกว่าจะเรียก app.run()
 SIGMA_CRITICAL = 0.3
 EXPLORATION_RATE = 0.2
 MIN_R2_PAIRS = 15
@@ -66,7 +65,9 @@ CONFORMAL_ALPHA = 0.10
 # ===== .env / Database config =====
 
 def _load_env():
-    """อ่าน .env เป็น dict เดียว (GEMINI_KEY + POSTGRES_*) ห้าม print/log ค่าที่ได้จากตรงนี้ที่ไหนเลย"""
+    """อ่านไฟล์ .env แล้วคืนเป็น dict
+
+    ในนี้มีคีย์ API กับรหัสผ่านฐานข้อมูล ห้าม print หรือเขียนลง log เด็ดขาด"""
     env = {}
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")) as f:
         for line in f:
@@ -91,7 +92,7 @@ VAPID_PUBLIC_KEY = _ENV["VAPID_PUBLIC_KEY"]
 VAPID_CLAIMS_SUB = _ENV["VAPID_CLAIMS_SUB"]
 
 
-# PostgreSQL (ย้ายจาก sqlite แล้ว) — get_db_connection() เปิด connection ใหม่ทุกครั้งที่เรียก
+# PostgreSQL (เดิมเป็น SQLite) get_db_connection() เปิด connection ใหม่ทุกครั้งที่เรียก
 POSTGRES_HOST = _ENV["POSTGRES_HOST"]
 POSTGRES_PORT = _ENV["POSTGRES_PORT"]
 POSTGRES_DB = _ENV["POSTGRES_DB"]
@@ -119,7 +120,7 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = False 
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
-# province registry (20 จังหวัด: 17 เทรน + 3 zero-shot — ดู scripts/data/build_province_registry.py)
+# ทะเบียน 20 จังหวัด (เทรน 17 + zero-shot 3) สร้างจาก scripts/data/build_province_registry.py
 with open(PROVINCE_REGISTRY_PATH, encoding="utf-8") as f:
     _registry = json.load(f)
 PROVINCE_REGISTRY = _registry["provinces"]
@@ -127,7 +128,7 @@ PROVINCES_BY_SLUG = {p["province_en"]: p for p in PROVINCE_REGISTRY}
 DEFAULT_PROVINCE = "khonkaen"
 assert DEFAULT_PROVINCE in PROVINCES_BY_SLUG, f"{DEFAULT_PROVINCE} ต้องอยู่ใน province registry"
 
-# pooled model: {horizon(1..24): {quantile(0.05|0.5|0.95): fitted_model}} เดียวกันทุกจังหวัด
+# โมเดล pooled ชุดเดียวใช้ทุกจังหวัด: {horizon 1..24: {quantile 0.05/0.5/0.95: model}}
 with open(LGB_MODEL_PATH, "rb") as f:
     lgb_package = pickle.load(f)
 with open(XGB_MODEL_PATH, "rb") as f:
@@ -156,11 +157,11 @@ IMPUTATION_CONFIG_PATH = "models/imputation_h_lite_20260924_204956.json"
 IMPUTATION_MIN_K = 3   
 IMPUTATION_MAX_K = 48  
 
-# ===== เครื่องมือ debug ถาวร: วัดเวลาแต่ละขั้นตอนของ get_forecast() (ใช้ตอนไล่ปัญหา "โหลดนาน" ดู
-# CHANGELOG 222) ปิดเป็นค่าเริ่มต้น — เปิดเฉพาะตอนต้องการดู log [timing] ไล่คอขวดใหม่ =====
+# ===== ตัววัดเวลาแต่ละขั้นของ get_forecast() =====
+# ปิดไว้เป็นค่าเริ่มต้น เปิดเมื่ออยากดู log [timing] หาจุดที่ช้า
 DEBUG_TIMING = False
 
-# ===== ทางสำรองเมื่อดึง OpenAQ / Open-Meteo ไม่ได้  =====
+# ===== ทางสำรองเมื่อดึง OpenAQ / Open-Meteo ไม่ได้ =====
 
 USE_INPUT_FALLBACK = True
 WEATHER_TTL_S = 600                 
@@ -191,8 +192,8 @@ def is_current_at_risk(latest_pm25, risk_group):
     return bool(latest_pm25 > effective_threshold_for(risk_group))
 
 
-# ฟีเจอร์แจ้งเตือนเพิ่มเติม (ข้อ 2 "ใกล้ถึงช่วงเสี่ยงแล้ว") — แยกจาก risk_horizons เดิมที่บอกแค่ "มีช่วงเสี่ยง
-# บางจุดใน 24 ชม." กว้างเกินไป อันนี้เจาะจงว่าช่วงเสี่ยงที่ใกล้ที่สุด "ใกล้แค่ไหน"
+# ใกล้ถึงช่วงเสี่ยงแล้ว: risk_horizons บอกแค่ว่ามีช่วงเสี่ยงสักจุดใน 24 ชม. ซึ่งกว้างไป
+# ค่านี้บอกว่าช่วงเสี่ยงที่ใกล้ที่สุดต้องอยู่ภายในกี่ชั่วโมงถึงจะเตือน
 IMMINENT_HORIZON_H = 2
 
 
@@ -206,9 +207,8 @@ def find_best_time(forecast):
     return min(active_hours or forecast, key=lambda x: x["pm25"])
 
 
-# ช่วงเวลาของวัน ใช้ display_hour_thai (เวลาที่ "ควรโชว์ผู้ใช้" ตาม OPENAQ_DISPLAY_LABEL_SHIFT_H ไม่ใช่ hour_thai
-# ดิบ) — ใช้สำหรับสรุปแนวโน้มรายวันเท่านั้น ไม่เกี่ยวกับ ACTIVE_HOURS_START_TH/END_TH ด้านบนซึ่งเป็นคนละ convention
-# (ช่วงเวลาที่ "ควรออกไปทำกิจกรรม" ไม่ใช่ช่วงเวลาของวัน)
+# ช่วงเวลาของวัน ใช้กับสรุปแนวโน้มรายวันเท่านั้น คิดจาก display_hour_thai (เวลาที่โชว์ผู้ใช้) ไม่ใช่ hour_thai ดิบ
+# คนละเรื่องกับ ACTIVE_HOURS_START_TH/END_TH ข้างบน ซึ่งเป็นช่วงที่เหมาะจะออกไปทำกิจกรรม
 DAILY_TREND_PERIODS = (
     ("เช้า", range(6, 12)),
     ("บ่าย", range(12, 18)),
@@ -217,14 +217,15 @@ DAILY_TREND_PERIODS = (
 
 
 def classify_daily_trend(forecast, flat_threshold_ugm3=3.0):
-    """แบ่ง forecast (24 จุด) ตามช่วงเวลาของวัน เทียบค่าเฉลี่ยแต่ละช่วงกับค่าเฉลี่ยของ "ช่วงเวลาที่เหลือทั้งหมด"
-    (leave-one-out ไม่ใช่ค่าเฉลี่ยทั้งวันรวมตัวเอง) หาช่วงที่เบี่ยงเบนมากที่สุด — จงใจไม่เทียบกับค่าเฉลี่ยทั้งวัน
-    เพราะช่วงเย็น-กลางคืนมี 12 ชม. พอๆ กับเช้า+บ่ายรวมกัน ถ้าเทียบกับค่าเฉลี่ยทั้งวัน (ซึ่งรวมตัวมันเองด้วยน้ำหนัก
-    ครึ่งหนึ่ง) ช่วง 12 ชม. นี้จะไม่มีทางชนะช่วง 6 ชม. ได้เลยไม่ว่าค่าจะต่างกันแค่ไหน (พิสูจน์ด้วยพีชคณิต: ผลรวม
-    ถ่วงน้ำหนักของค่าเบี่ยงเบนทุกจุดต้องเป็น 0 เสมอ ทำให้ magnitude ของกลุ่มที่มีน้ำหนักเท่ากันสองฝั่งเท่ากันเป๊ะ)
-    คืน (direction, period_label): direction คือ "flat"/"up"/"down", period_label คือชื่อช่วงเวลาที่เบี่ยงเบน
-    มากที่สุด (None ถ้า flat) — ใช้ทั้งใน prompt (บอกข้อเท็จจริงให้ Gemini) และ validator (เช็คว่า Gemini ไม่พูด
-    สวนทาง) ต้องเรียกด้วยค่าเดียวกันทั้งสองที่"""
+    """ดูว่าช่วงไหนของวันฝุ่นสูงหรือต่ำกว่าช่วงอื่นชัดที่สุด
+
+    แบ่งค่าพยากรณ์ 24 ชม. ตามช่วงเวลาของวัน แล้วเอาค่าเฉลี่ยแต่ละช่วงไปเทียบกับค่าเฉลี่ยของช่วงที่เหลือ
+    ที่ไม่เทียบกับค่าเฉลี่ยทั้งวัน เพราะช่วงเย็น-กลางคืนยาว 12 ชม. เท่ากับเช้ากับบ่ายรวมกัน ถ้าเอาไปเทียบกับ
+    ค่าเฉลี่ยทั้งวันซึ่งมีตัวมันเองอยู่ครึ่งหนึ่ง ช่วงนี้จะไม่มีวันชนะช่วง 6 ชม. ได้เลย
+
+    คืน (direction, period_label) โดย direction เป็น "flat", "up" หรือ "down" ส่วน period_label คือชื่อช่วง
+    ที่ต่างมากที่สุด (None ถ้า flat) ค่านี้ใช้ทั้งตอนเขียน prompt ให้ Gemini และตอนตรวจว่า Gemini ไม่ได้พูด
+    สวนทาง สองที่นี้ต้องเรียกด้วยข้อมูลชุดเดียวกัน"""
 
     deviations = []
     for label, hours in DAILY_TREND_PERIODS:
@@ -260,7 +261,7 @@ def compute_risk_score(pm25, risk_group, activity):
     }
 
 
-# ===== Dynamic Routing  =====
+# ===== Dynamic Routing =====
 
 def compute_missing_ratio(feature_row):
   
@@ -350,10 +351,9 @@ def select_model(feature_row, horizon, province, r2_lookup, force_naive=False):
 
 
 # ===== Database schema =====
-# init_db() มีแค่ schema พื้นฐาน — คอลัมน์ที่เพิ่มทีหลัง (role, home_province, province, pm25_lo/hi)
-# อยู่ในฟังก์ชัน migrate_* ด้านล่าง ซึ่งรัน ALTER TABLE ... ADD COLUMN IF NOT EXISTS ทุกครั้งที่แอปเริ่ม
-# ทำงาน (idempotent) จำเป็นต้องแยกแบบนี้เพราะ DB จริงที่ deploy อยู่แล้วมีข้อมูลสะสม รวม column เข้า
-# CREATE TABLE อย่างเดียวจะไม่มีผลกับตารางที่มีอยู่แล้ว (CREATE TABLE IF NOT EXISTS ข้ามไปเลย)
+# init_db() สร้างแค่ตารางพื้นฐาน คอลัมน์ที่เพิ่มทีหลัง (role, home_province, province, pm25_lo/hi)
+# อยู่ในฟังก์ชัน migrate_* ข้างล่าง ซึ่งรัน ALTER TABLE ... ADD COLUMN IF NOT EXISTS ทุกครั้งที่แอปเริ่ม
+# ต้องแยกแบบนี้เพราะ DB จริงมีตารางอยู่แล้ว ใส่คอลัมน์ใหม่ใน CREATE TABLE IF NOT EXISTS จะไม่มีผล
 
 def init_db():
     conn = get_db_connection()
@@ -373,7 +373,7 @@ def init_db():
         )
     """)
 
-    # NLG รายวัน (สร้าง 1 ครั้ง/วัน ตอน 06:00 น. เวลาไทย)
+    # NLG รายวัน สร้างวันละครั้งตอน 06:00 น. เวลาไทย
     cur.execute("""
         CREATE TABLE IF NOT EXISTS daily_nlg_log (
             id SERIAL PRIMARY KEY,
@@ -385,8 +385,9 @@ def init_db():
         )
     """)
 
-    # ประวัติค่าจริงล่าสุดต่อรอบ (/api/notifications) — เก็บแค่ latest_pm25, risk_horizons คำนวณสด
-    # ตอน query โดย join กับ prediction_log ผ่าน recorded_at_utc=predicted_at_utc แทน (ไม่เก็บตรงๆเพราะ risk ขึ้นกับ risk_group ที่เปลี่ยนได้ เก็บสดจะผิดสำหรับกลุ่มอื่น)
+    # ค่าฝุ่นจริงล่าสุดของแต่ละรอบ ใช้กับ /api/notifications เก็บแค่ latest_pm25
+    # ส่วนช่วงเสี่ยงคำนวณตอน query โดย join กับ prediction_log (recorded_at_utc = predicted_at_utc)
+    # ไม่เก็บช่วงเสี่ยงไว้ตรงๆ เพราะมันขึ้นกับกลุ่มเสี่ยงของผู้ใช้ เก็บไว้ค่าเดียวจะผิดสำหรับกลุ่มอื่น
     cur.execute("""
         CREATE TABLE IF NOT EXISTS notification_log (
             id SERIAL PRIMARY KEY,
@@ -395,8 +396,8 @@ def init_db():
         )
     """)
 
-    # risk_group เก็บ Thai string ตรงๆ (คีย์เดียวกับ _USER_GROUP_TONE) ผูกกับโทน NLG รายวันและ
-    # alert threshold (RISK_GROUP_THRESHOLD_OFFSET, effective_threshold_for())
+    # risk_group เก็บเป็นข้อความไทยตรงๆ (คีย์เดียวกับ _USER_GROUP_TONE) ใช้กำหนดโทนของ NLG รายวัน
+    # และเกณฑ์เตือน (RISK_GROUP_THRESHOLD_OFFSET, effective_threshold_for())
     cur.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id SERIAL PRIMARY KEY,
@@ -408,10 +409,9 @@ def init_db():
         )
     """)
 
-    # Web Push subscription — endpoint คือ identity ตาม Web Push spec (unique) user_id เป็น null ได้
-    # (guest, สอดคล้องกับ /api/notifications ที่ไม่บังคับ login) province ถูก pin ตอน subscribe ไม่ sync
-    # ตาม home_province อัตโนมัติ (guest ไม่มี home_province ให้ sync ตั้งแต่แรก) push_dedup_state เก็บ
-    # ค่าล่าสุดที่ push ไปแล้วต่อเงื่อนไข (threshold/transition/imminent/trend/silence) กันแจ้งซ้ำทุกรอบ scheduler
+    # Web Push subscription: endpoint ใช้ระบุเครื่อง (unique) ส่วน user_id เป็น null ได้ถ้าเป็น guest
+    # province ถูกตั้งตอนสมัคร ไม่ได้ตาม home_province อัตโนมัติ (guest ไม่มี home_province อยู่แล้ว)
+    # push_dedup_state จำค่าที่ส่งไปล่าสุดของแต่ละเงื่อนไข กันส่งซ้ำทุกรอบ scheduler
     cur.execute("""
         CREATE TABLE IF NOT EXISTS push_subscriptions (
             id SERIAL PRIMARY KEY,
@@ -424,6 +424,33 @@ def init_db():
             push_dedup_state JSONB NOT NULL DEFAULT '{}'::jsonb
         )
     """)
+
+    # ประวัติการส่ง Web Push ทุกครั้ง ทั้งสำเร็จและไม่สำเร็จ
+    # ประวัติในแอปคำนวณย้อนหลังได้จาก notification_log/prediction_log แต่ push ทำไม่ได้ เพราะขึ้นกับว่าตอนนั้น
+    # ใครสมัครอยู่ อยู่กลุ่มไหน และ dedup state เป็นอะไร จึงต้องจดตอนส่ง
+    # ไม่เก็บ endpoint/p256dh/auth เพราะเอา endpoint ไปส่ง push ถึงเครื่องนั้นได้
+    # ไม่ใช้ FK เพราะ subscription ถูกลบได้ (404/410) แต่ log ต้องอยู่ต่อ
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS push_log (
+            id SERIAL PRIMARY KEY,
+            sent_at_utc TEXT NOT NULL,
+            source TEXT NOT NULL,
+            province TEXT NOT NULL,
+            subscription_id INTEGER,
+            user_id INTEGER,
+            risk_group TEXT,
+            condition TEXT NOT NULL,
+            dedup_value TEXT,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            recorded_at_utc TEXT,
+            success BOOLEAN NOT NULL,
+            status_code INTEGER,
+            error_type TEXT
+        )
+    """)
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_push_log_sent_at ON push_log (sent_at_utc)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_push_log_province ON push_log (province)")
     conn.commit()
     cur.close()
     conn.close()
@@ -439,7 +466,7 @@ MIN_PASSWORD_LENGTH = 8
 
 
 def _public_user(row):
-    """แปลง DB row -> dict โปรไฟล์สาธารณะ ไม่มี password_hash เด็ดขาด"""
+    """แปลงแถวจาก DB เป็นข้อมูลผู้ใช้ที่ส่งให้หน้าเว็บได้ ต้องไม่มี password_hash ติดไปด้วย"""
     return {
         "id": row[0],
         "email": row[1],
@@ -465,7 +492,7 @@ def get_user_by_email(email):
 
 
 def get_user_by_email_with_hash(email):
-    """เหมือน get_user_by_email() แต่ดึง password_hash มาด้วย — ใช้เฉพาะ login/change-password"""
+    """เหมือน get_user_by_email() แต่ได้ password_hash มาด้วย ใช้แค่ตอน login กับเปลี่ยนรหัสผ่าน"""
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
@@ -567,7 +594,10 @@ _WEATHER_BREAKER = _CircuitBreaker("open-meteo", threshold=5, cooldown_s=60)
 
 
 def _openaq_get(kind, sensor_id, params, attempts, timeout=15):
-    """GET /v3/sensors/{id}/{kind} พร้อม retry แบบ backoff เฉพาะ 429/5xx/network — 4xx อื่น raise ทันที; retry หมด -> RuntimeError"""
+    """เรียก OpenAQ /v3/sensors/{id}/{kind}
+
+    ถ้าเจอ 429, 5xx หรือเน็ตหลุด จะรอแล้วลองใหม่ ส่วน 4xx อื่นโยน error ทันที
+    ลองครบแล้วยังไม่ได้จะโยน RuntimeError"""
     _t0 = time.perf_counter() if DEBUG_TIMING else None
     for attempt in range(attempts):
         try:
@@ -590,39 +620,40 @@ def _openaq_get(kind, sensor_id, params, attempts, timeout=15):
     raise RuntimeError(f"ดึง pm25 จาก OpenAQ ({kind}) ไม่สำเร็จหลัง retry (sensor {sensor_id})")
 
 
-# ===== ตรวจสอบคุณภาพข้อมูลนำเข้าแบบ real-time (กรองค่า PM2.5 ผิดปกติจากเซนเซอร์) =====
-# False = เหมือนพฤติกรรมเดิมเป๊ะ (dropna เฉพาะ null เหมือนเดิม ไม่เช็คค่าสมเหตุสมผล) — ดู tests/manual/test_outlier_filter.py
+# ===== กรองค่า PM2.5 ผิดปกติจากเซนเซอร์แบบ real-time =====
+# False = ทำเหมือนเดิม (ตัดแค่ค่า null ไม่เช็คว่าค่าสมเหตุสมผลไหม) ดู tests/manual/test_outlier_filter.py
 USE_OUTLIER_FILTER = True
 
 PM25_HARD_MIN = 0.0
-PM25_HARD_MAX = 1500.0  # เพดาน sentinel (ดักค่าพัง เช่น -999/9999) สูงกว่าค่าสูงสุดจริงที่เคยเจอหลายเท่า
-                         # (226.4 µg/m³ ที่ buengkan 2026-04-17 05:00 UTC — เหตุการณ์หมอกควันรุนแรงจริง ไม่ใช่ sensor
-                         # glitch) ไม่ใช่เพดาน "ค่าฝุ่นสูงสุดที่น่าเชื่อ" — เหตุการณ์จริงต้องผ่านชั้นนี้ได้เสมอ
-PM25_SPIKE_REVERT_THRESHOLD = 15.0  # sweep จริงกับข้อมูล 20 จังหวัด 363,306 แถว (multiprovince_pm25_features_raw_
-                                     # 20260919_172201.csv): threshold 12-25 ให้ผลเหมือนกันเป๊ะ (เจอแค่ 2 จุด,
-                                     # khonkaen 2024-06-14 03:00 และ 2024-08-28 05:00 รูปแบบ ~18->~55->~17 ดูเหมือน
-                                     # sensor glitch ทั้งคู่) ไม่แตะเหตุการณ์หมอกควันจริงที่ buengkan เลย (226.4,
-                                     # ค่อยๆ ลดลงต่อเนื่อง ไม่ revert) — เลือก 15 เพราะอยู่กลาง plateau ที่เสถียร
+PM25_HARD_MAX = 1500.0  # ดักค่าพังอย่าง -999/9999 ตั้งไว้สูงกว่าค่าจริงสูงสุดที่เคยเจอหลายเท่า
+                         # ค่าจริงสูงสุดคือ 226.4 ที่บึงกาฬ 2026-04-17 05:00 UTC เป็นหมอกควันจริง ไม่ใช่เซนเซอร์เสีย
+                         # ค่านี้ไม่ใช่เพดานของฝุ่นที่เป็นไปได้ เหตุการณ์จริงต้องผ่านด่านนี้ได้เสมอ
+PM25_SPIKE_REVERT_THRESHOLD = 15.0  # ทดสอบกับข้อมูลจริง 20 จังหวัด 363,306 แถว
+                                     # (multiprovince_pm25_features_raw_20260919_172201.csv) ค่า 12-25 ได้ผลเท่ากันหมด
+                                     # เจอแค่ 2 จุดที่ขอนแก่น (2024-06-14 03:00, 2024-08-28 05:00) ขึ้นลงแบบ ~18 -> ~55 -> ~17 ดูเป็นเซนเซอร์เพี้ยน
+                                     # และไม่โดนหมอกควันจริงที่บึงกาฬ (ลดลงช้าๆ ไม่ได้ตกกลับทันที) เลือก 15 เพราะอยู่กลางช่วงที่ผลนิ่ง
 PM25_ANCHOR_JUMP_MULTIPLIER = 8.0
 PM25_ANCHOR_JUMP_FLOOR = 150.0
 _OUTLIER_NEIGHBOR_MAX_GAP_H = 2.0
 
 
 def _filter_pm25_outliers(df):
-    """กรองค่า PM2.5 ที่ผิดปกติจากเซนเซอร์ก่อนเข้ากระบวนการพยากรณ์ — ตั้งค่าที่ตัดสินว่าผิดปกติเป็น NaN (ผู้เรียก
-    dropna ทิ้งเองต่อ ไม่ลบแถวตรงนี้โดยตรง) ออกแบบอนุรักษ์นิยม (เอนเอียงไปทาง "ปล่อยผ่านเมื่อไม่แน่ใจ") เพราะเป็น
-    health-alert system — กรองเหตุการณ์ฝุ่นพุ่งสูงจริงทิ้งเสียหายกว่าปล่อยให้ sensor glitch หลุดเข้ามาบ้าง
+    """ตัดค่า PM2.5 ที่น่าจะมาจากเซนเซอร์เพี้ยนออกก่อนเอาไปพยากรณ์
 
-    3 ชั้น เรียงจากเข้มงวดน้อยไปมาก:
-    1) hard bound (ทุกแถว รวมแถวล่าสุด): pm25 นอกช่วง [PM25_HARD_MIN, PM25_HARD_MAX]
-    2) isolated spike-revert (เฉพาะแถวกลาง ไม่ใช่แถวแรก/แถวล่าสุด, มีเพื่อนบ้านทั้งสองข้างห่าง ≤2 ชม.): ต่างจากทั้ง
-       แถวก่อนหน้าและแถวถัดไปเกิน threshold แต่แถวก่อนหน้า/ถัดไปใกล้เคียงกันเอง (แยก "จุดเดียวกระโดดแล้วกลับคืน"
-       ออกจากเหตุการณ์จริงที่ค่อยๆ เปลี่ยนแปลงต่อเนื่องหลายชั่วโมง ซึ่งจะไม่ "กลับคืน" ในชั่วโมงถัดไป)
-    3) anchor one-sided jump (เฉพาะแถวล่าสุด เพราะไม่มีแถวถัดไปให้ยืนยันแบบข้อ 2): กระโดดสุดโต่งจากฐานปกติเท่านั้น
-       (prev ต่ำกว่า floor ด้วย — ถ้า prev เองก็สูงอยู่แล้วถือเป็นเหตุการณ์ต่อเนื่อง ไม่ใช่ sensor error)
+    ค่าที่ตัดจะถูกตั้งเป็น NaN แล้วให้ผู้เรียก dropna เอง ฟังก์ชันนี้ไม่ลบแถว
+    ตั้งใจให้ตัดน้อยไว้ก่อน ไม่แน่ใจก็ปล่อยผ่าน เพราะเป็นระบบเตือนสุขภาพ ตัดฝุ่นที่พุ่งขึ้นจริงทิ้งไป
+    เสียหายกว่าปล่อยค่าเพี้ยนหลุดมาบ้าง
 
-    ข้อจำกัดที่ทราบและยอมรับ: ค่าที่เพี้ยนแต่ "ดูสมเหตุสมผลในตัวเอง" (เช่น sensor ค้างค่าเดิมซ้ำ หรือคลาดเคลื่อน
-    ปานกลางที่ไม่โดดจากบริบท) จะหลุดผ่านไปได้เสมอถ้าไม่มีจุดข้อมูลที่สองมายืนยัน — ข้อจำกัดโดยธรรมชาติ ไม่ใช่บั๊ก"""
+    ตรวจ 3 แบบ:
+    1) ค่าอยู่นอกช่วง PM25_HARD_MIN ถึง PM25_HARD_MAX ตรวจทุกแถวรวมแถวล่าสุด
+    2) จุดเดียวที่กระโดดแล้วกลับลงมา ตรวจเฉพาะแถวกลางที่มีข้อมูลทั้งก่อนและหลังห่างไม่เกิน 2 ชม.
+       ถ้าต่างจากทั้งสองข้างมาก แต่สองข้างใกล้กันเอง ถือว่าเพี้ยน ถ้าฝุ่นขึ้นจริงมันจะค้างอยู่หลายชั่วโมง
+       ไม่ตกกลับในชั่วโมงถัดไป
+    3) แถวล่าสุดกระโดดสูงผิดปกติ แถวนี้ไม่มีชั่วโมงถัดไปให้เช็ค จึงตัดเฉพาะตอนที่ค่าก่อนหน้ายังต่ำอยู่
+       ถ้าค่าก่อนหน้าก็สูงอยู่แล้ว ถือว่าฝุ่นขึ้นต่อเนื่องจริง
+
+    ข้อจำกัด: ค่าที่ผิดแต่ดูไม่แปลก เช่นเซนเซอร์ค้างค่าเดิม หรือคลาดไปไม่มาก จะหลุดผ่านไปได้
+    ถ้าไม่มีข้อมูลจากที่อื่นมาเทียบก็จับไม่ได้อยู่แล้ว"""
     df = df.copy()
     pm25 = df["pm25"].to_numpy(dtype=float)
     n = len(df)
@@ -702,7 +733,9 @@ WEATHER_REQUIRED_KEYS = ("temperature_2m", "relative_humidity_2m", "wind_speed_1
 
 
 def _open_meteo_get(params, attempts, timeout):
-    """GET Open-Meteo forecast API พร้อม retry backoff เฉพาะ 429/5xx/network (ไม่มี key ในคำขอ จึงไม่มีอะไรต้องปิดบังใน log)"""
+    """เรียก Open-Meteo forecast API ลองใหม่เมื่อเจอ 429, 5xx หรือเน็ตหลุด
+
+    API นี้ไม่ใช้ key จึง log URL ได้ไม่มีปัญหา"""
     for attempt in range(attempts):
         try:
             r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=timeout)
@@ -717,8 +750,8 @@ def _open_meteo_get(params, attempts, timeout):
     raise RuntimeError("ดึงสภาพอากาศจาก Open-Meteo ไม่สำเร็จหลัง retry")
 
 
-# ช่วงที่เป็นไปได้ทางฟิสิกส์ กว้างกว่าสภาพอากาศจริงของอีสานมาก (จงใจ) — เป้าหมายคือดักค่า API พัง (เช่น -999/9999)
-# ไม่ใช่ตรวจจับสภาพอากาศผิดปกติทางอุตุนิยมวิทยา ส่วนหนึ่งของ USE_OUTLIER_FILTER (ดู fetch_recent_pm25_openaq ด้านบน)
+# ช่วงค่าที่เป็นไปได้ จงใจตั้งกว้างกว่าอากาศอีสานจริงมาก เพื่อดักแค่ค่าจาก API ที่พัง (เช่น -999/9999)
+# ไม่ได้มีไว้จับอากาศแปรปรวน เป็นส่วนหนึ่งของ USE_OUTLIER_FILTER
 WEATHER_PLAUSIBLE_RANGES = {
     "relative_humidity_2m": (0, 100),
     "wind_speed_10m": (0, 300),
@@ -749,9 +782,10 @@ WEATHER_HOURLY_VARS = "temperature_2m,precipitation_probability,weather_code"
 
 
 def fetch_hourly_weather_openmeteo(lat, lon, past_days=1, forecast_days=2):
-    """ดึงสภาพอากาศรายชั่วโมง (อดีต past_days วัน + อนาคต forecast_days วัน) จาก Open-Meteo คนละคำขอกับ
-    fetch_current_weather_openmeteo() (ซึ่งดึงแค่ค่าปัจจุบันจุดเดียวไว้เป็น feature โมเดล) — ใช้ประกอบกราฟ
-    'พยากรณ์อากาศ' รายชั่วโมงฝั่ง frontend เท่านั้น ไม่เกี่ยวกับ pipeline การพยากรณ์ PM2.5"""
+    """ดึงสภาพอากาศรายชั่วโมงจาก Open-Meteo ย้อนหลัง past_days วันและล่วงหน้า forecast_days วัน
+
+    ใช้วาดกราฟพยากรณ์อากาศรายชั่วโมงบนหน้าเว็บอย่างเดียว ไม่ได้เข้าโมเดล
+    ค่าอากาศที่ใช้เป็น feature ดึงแยกใน fetch_current_weather_openmeteo()"""
     params = {
         "latitude": lat, "longitude": lon, "hourly": WEATHER_HOURLY_VARS,
         "past_days": past_days, "forecast_days": forecast_days, "timezone": "UTC",
@@ -797,9 +831,9 @@ WEATHER_CLIM = _load_weather_climatology()
 _WEATHER_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึงสำเร็จ, dict current weather)
 _WEATHER_LOCK = threading.Lock()
 
-HOURLY_WEATHER_TTL_S = 30 * 60        # ข้อมูลรายชั่วโมงไม่ต้องสดเท่า current weather — กันยิง Open-Meteo ซ้ำ
-                                       # ทุก request (เดิมไม่มี cache เลย เป็นจุดที่กินโควตารายวันมากสุด)
-HOURLY_WEATHER_STALE_MAX_AGE_H = 24   # ดึงสดไม่ได้เลย (เช่น โควตารายวันหมด) ใช้ของเก่าได้ไม่เกินนี้ กันกราฟว่าง
+HOURLY_WEATHER_TTL_S = 30 * 60        # รายชั่วโมงไม่ต้องสดเท่าค่าปัจจุบัน แคชไว้กันยิง Open-Meteo ซ้ำ
+                                       # ทุก request (เดิมไม่มีแคช เป็นจุดที่กินโควตามากสุด)
+HOURLY_WEATHER_STALE_MAX_AGE_H = 24   # ดึงใหม่ไม่ได้ (เช่นโควตาหมด) ใช้ของเก่าได้ไม่เกินนี้ กราฟจะได้ไม่ว่าง
 _HOURLY_WEATHER_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึงสำเร็จ, dict hourly จาก fetch_hourly_weather_openmeteo)
 
 
@@ -876,23 +910,23 @@ def get_current_weather(province_meta, at=None):
 
 
 # --- ความสดของข้อมูลเพื่อนบ้าน (ใช้เป็น feature) ---
-NEIGHBOR_FRESH_HOURS = 3       # เพื่อนบ้านนับว่า "สด" ถ้า reading ล่าสุดห่างจากเวลาจังหวัดเป้าหมายไม่เกิน 3 ชม.
-NEIGHBOR_AVG_K = 3             # ถ้าเพื่อนบ้านอันดับ 1 ไม่สด ให้เฉลี่ยเพื่อนบ้านที่สดที่สุด 3 จังหวัดแทน
-NEIGHBOR_MAX_FETCH = 8         # ดึงข้อมูลเพื่อนบ้านสูงสุด 8 จังหวัดต่อรอบ (เรียงตามระยะทางใกล้สุดก่อน)
+NEIGHBOR_FRESH_HOURS = 3       # เพื่อนบ้านนับว่าสด ถ้าค่าล่าสุดห่างจากของจังหวัดเป้าหมายไม่เกิน 3 ชม.
+NEIGHBOR_AVG_K = 3             # ถ้าเพื่อนบ้านใกล้สุดไม่สด ใช้ค่าเฉลี่ยของ 3 จังหวัดใกล้สุดที่สดแทน
+NEIGHBOR_MAX_FETCH = 8         # ดึงเพื่อนบ้านได้สูงสุด 8 จังหวัดต่อรอบ เรียงจากใกล้ไปไกล
 
 # --- ความสดของข้อมูลจังหวัดเป้าหมาย ---
-TARGET_STALE_HOURS = 6         # reading ล่าสุดเก่ากว่า 6 ชม. = ข้อมูลเก่า (ไม่บันทึก log, ไม่ทำ NLG)
-TARGET_CACHE_TTL_S = 300       # cache สั้น 5 นาที เพราะค่า "ปัจจุบัน" ต้องสดเสมอ
-SERIES_CACHE_TTL_S = 1800      # cache เพื่อนบ้าน 30 นาที (พอสำหรับ job รายชั่วโมงที่วน 20 จังหวัด)
-SERIES_CACHE_MAX_AGE_S = 6 * 3600  # ดึงเพื่อนบ้านไม่สำเร็จ ใช้ cache เก่าได้สูงสุด 6 ชม.
+TARGET_STALE_HOURS = 6         # ค่าล่าสุดเก่ากว่า 6 ชม. ถือว่าข้อมูลเก่า ไม่ลง log และไม่ทำ NLG
+TARGET_CACHE_TTL_S = 300       # แคชแค่ 5 นาที เพราะค่าปัจจุบันต้องสด
+SERIES_CACHE_TTL_S = 1800      # แคชเพื่อนบ้าน 30 นาที พอสำหรับ job รายชั่วโมงที่วน 20 จังหวัด
+SERIES_CACHE_MAX_AGE_S = 6 * 3600  # ดึงเพื่อนบ้านไม่ได้ ใช้แคชเก่าได้ไม่เกิน 6 ชม.
 
 # --- จุดความร้อนไฟป่า (FIRMS) ---
 FIRE_CACHE_TTL_S = 3600
 FIRE_CACHE_MAX_AGE_S = 6 * 3600
 FIRE_RADIUS_KM = 100            # นับจุดความร้อนในรัศมี 100 กม. จากจังหวัดเป้าหมาย
 FIRE_WINDOW_HOURS = 24          # นับย้อนหลัง 24 ชม.
-FIRMS_AREA = "100.5,13.5,106.5,19.0"  # bbox ภาคอีสาน + กันชนลาว/กัมพูชา
-FIRMS_NRT_SOURCE = "VIIRS_NOAA20_NRT"  # แหล่งข้อมูล live 
+FIRMS_AREA = "100.5,13.5,106.5,19.0"  # กรอบพื้นที่ภาคอีสาน เผื่อขอบลาวกับกัมพูชา
+FIRMS_NRT_SOURCE = "VIIRS_NOAA20_NRT"  # แหล่งข้อมูลแบบ near real-time
 
 
 def haversine_km(lat1, lon1, lat2, lon2):
@@ -901,23 +935,23 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2 * 6371.0 * np.arcsin(np.sqrt(a))
 
 
-# ===== Air4Thai (PCD) — ค่า PM2.5 "ตอนนี้" ที่สดกว่า OpenAQ มาก (วัดจริง ~28 นาที vs ~2.5 ชม. ที่สถานี
-# ขอนแก่นเดียวกัน ช่วงเวลาเดียวกัน) ใช้แสดงผลอย่างเดียว ("ตอนนี้"/จุด "ตอนนี้" บนกราฟ) ห้ามใช้แทน latest_pm25
-# ที่เป็นฐานพยากรณ์ของโมเดล เพราะ Air4Thai อาจสเกลไม่ตรงกับที่โมเดลเทรนบน OpenAQ เป๊ะ (โปรเจกต์นี้เคยมีชั้น
-# calibration Air4Thai<->OpenAQ มาก่อนตอนยุค Khon Kaen เดี่ยว แล้วเลิกใช้ไปตอนย้ายมา OpenAQ ล้วนทั้ง pipeline
-# — ดู "Historical note" ใน CLAUDE.md — จึงไม่เอากลับมาผสมกับฐานพยากรณ์อีก)
-AIR4THAI_TTL_S = 10 * 60  # คำขอเดียวได้ทุกสถานีทั่วประเทศ ไม่ต้องรีเฟรชถี่ (ฝั่ง Air4Thai เองอัปเดตรายชั่วโมง)
+# ===== Air4Thai (กรมควบคุมมลพิษ) =====
+# ค่า "ตอนนี้" ของ Air4Thai สดกว่า OpenAQ มาก วัดที่สถานีขอนแก่นช่วงเดียวกันได้ ~28 นาที เทียบกับ ~2.5 ชม.
+# ใช้แค่แสดงผล (ตัวเลขตอนนี้และจุดตอนนี้บนกราฟ) ห้ามใช้แทน latest_pm25 ที่เป็นฐานของการพยากรณ์
+# เพราะสเกลอาจไม่ตรงกับ OpenAQ ที่โมเดลเทรนมา โปรเจกต์นี้เคยมีชั้นแปลงค่า Air4Thai กับ OpenAQ ตอนทำแค่ขอนแก่น
+# แล้วเลิกไปตอนย้ายมาใช้ OpenAQ ทั้งหมด (ดู Historical note ใน CLAUDE.md) จึงไม่เอากลับมาปนอีก
+AIR4THAI_TTL_S = 10 * 60  # คำขอเดียวได้ทุกสถานีทั่วประเทศ และ Air4Thai อัปเดตรายชั่วโมงอยู่แล้ว ไม่ต้องรีเฟรชถี่
 _AIR4THAI_BREAKER = _CircuitBreaker("air4thai", threshold=5, cooldown_s=60)
 _AIR4THAI_CACHE = None  # (เวลา monotonic ที่ดึงสำเร็จล่าสุด, {province_en: {"pm25":, "datetime_utc":, "station_id":}})
 _AIR4THAI_LOCK = threading.Lock()
 
 
 def fetch_air4thai_live_all():
-    """ดึงสถานี Air4Thai (PCD) ทั้งหมดทั่วประเทศในคำขอเดียว (getNewAQI_JSON.php, คนละ endpoint กับ
-    getHistoryData.php ที่ scripts/legacy/archive_air4thai.py ใช้) แล้วจับคู่แต่ละจังหวัดใน PROVINCE_REGISTRY กับ
-    สถานีที่ใกล้ที่สุด — ตรวจแล้วทั้ง 20 จังหวัดอีสานมีสถานี Air4Thai ที่พิกัดตรงกันเป๊ะ (0.0 กม. ห่าง แปลว่า
-    ทะเบียนจังหวัดนี้น่าจะสร้างจากพิกัดสถานี Air4Thai ชุดเดียวกันมาตั้งแต่ต้น) คืน dict ว่างถ้าดึงไม่สำเร็จ
-    (ไม่ raise — ให้ caller fallback ไป OpenAQ ที่มีอยู่แล้วเสมอ)"""
+    """ดึงค่าล่าสุดของทุกสถานี Air4Thai ทั่วประเทศในครั้งเดียว แล้วจับคู่แต่ละจังหวัดกับสถานีที่ใกล้ที่สุด
+
+    ใช้ getNewAQI_JSON.php ซึ่งคนละตัวกับ getHistoryData.php ใน scripts/legacy/archive_air4thai.py
+    เช็คแล้วทั้ง 20 จังหวัดมีสถานีที่พิกัดตรงกันพอดี (ห่าง 0 กม.) น่าจะเพราะทะเบียนจังหวัดสร้างจากพิกัดชุดเดียวกัน
+    ถ้าดึงไม่ได้จะคืน dict ว่าง ไม่โยน error ให้ผู้เรียกไปใช้ OpenAQ แทน"""
     r = requests.get("https://air4thai.pcd.go.th/services/getNewAQI_JSON.php",
                       headers={"User-Agent": "Mozilla/5.0"}, timeout=15, verify=False)
     r.raise_for_status()
@@ -942,7 +976,7 @@ def fetch_air4thai_live_all():
             pm25 = float(aqi.get("PM25", {}).get("value"))
         except (TypeError, ValueError):
             continue
-        if pm25 < 0:  # Air4Thai ใช้ -1 แทน "ไม่มีค่า" (เซนเซอร์เสีย/ยังไม่รายงาน)
+        if pm25 < 0:  # Air4Thai ใช้ -1 แทนไม่มีค่า (เซนเซอร์เสียหรือยังไม่ส่ง)
             continue
         try:
             dt_th = pd.Timestamp(f"{aqi['date']} {aqi['time']}").tz_localize("Asia/Bangkok")
@@ -953,9 +987,10 @@ def fetch_air4thai_live_all():
 
 
 def get_air4thai_live(province):
-    """คืน {"pm25":, "datetime_utc":} ของจังหวัดนี้จากแคช Air4Thai (รีเฟรชทุก AIR4THAI_TTL_S) หรือ None ถ้า
-    ดึงไม่สำเร็จ/ยังไม่มีแคชเลย/จังหวัดนี้ไม่มีสถานีคู่ — ไม่ throw ไม่ว่ากรณีใด เพราะนี่เป็นแค่ทางเลือกเสริมของ
-    การแสดงผล "ตอนนี้" ให้สดขึ้น ไม่ใช่ critical path (พลาดแล้ว caller ใช้ OpenAQ เดิมต่อได้ปกติ)"""
+    """คืน {"pm25", "datetime_utc"} ของจังหวัดนี้จากแคช Air4Thai (รีเฟรชทุก AIR4THAI_TTL_S)
+
+    คืน None ถ้าดึงไม่ได้ ยังไม่มีแคช หรือจังหวัดนี้ไม่มีสถานีคู่ และไม่โยน error ไม่ว่ากรณีไหน
+    ค่านี้ใช้แค่ให้ตัวเลข "ตอนนี้" สดขึ้น ถ้าไม่มีก็ใช้ OpenAQ ได้ตามปกติ"""
     global _AIR4THAI_CACHE
     now = time.monotonic()
     with _AIR4THAI_LOCK:
@@ -976,7 +1011,7 @@ def get_air4thai_live(province):
     return data.get(province)
 
 
-# เพื่อนบ้านเรียงตามระยะทางจริง
+# เพื่อนบ้านของแต่ละจังหวัด เรียงตามระยะทางจริง
 NEIGHBOR_RANKING = {
     p["province_en"]: [
         q["province_en"] for q in sorted(
@@ -990,9 +1025,9 @@ NEIGHBOR_RANKING = {
 _SERIES_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึง, DataFrame[datetime_utc, pm25])
 _SERIES_LOCK = threading.Lock()
 
-# เรียกข้อมูลสดหลายจุดของ get_forecast() พร้อมกันแทนทีละจุด (target/weather/fire/r2/air4thai ไม่ขึ้นกับกันเลย
-# วัดแล้วว่าเวลารวมตอนสลับจังหวัดไปจังหวัดที่ cache เย็นส่วนใหญ่มาจากการต่อคิวนี้ (วัดจริงด้วย timing log ชั่วคราว
-# ดู CHANGELOG 222) เลียน pattern _gemini_executor ที่มีอยู่แล้ว
+# ยิงขอข้อมูลของ get_forecast() หลายอย่างพร้อมกัน (target/weather/fire/r2/air4thai ไม่ได้รอกันเอง)
+# วัดแล้วว่าตอนสลับไปจังหวัดที่ยังไม่มีแคช เวลาส่วนใหญ่หมดไปกับการรอทีละอย่าง
+# ทำแบบเดียวกับ _gemini_executor
 _IO_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="forecast-io")
 
 
@@ -1142,13 +1177,13 @@ def compute_neighbor_features(province, latest_time, fetch=None):
         "policy": "k1_exact" if used[0][0] == NEIGHBOR_RANKING[province][0] else "avg_nearest_fresh",
         "neighbors_used": [q for q, _ in used],
         "pm25_neighbor_avg": float(avg_now),
-        # ไม่มีประวัติ 12 ชม. ก่อนหน้า -> trend = 0 (E4: +3.3%) แทน NaN
+        # ไม่มีข้อมูล 12 ชม. ก่อน ให้ trend = 0 แทน NaN (การทดลอง E4: MAE +3.3%)
         "nb_trend_12h": float(avg_now - avg_ago) if not np.isnan(avg_ago) else 0.0,
     })
     return result
 
 
-IMPUTATION_FEATURES = ["x0", "nb_now", "dnb", "nb_0", "j", "log1p_j", "hour_sin", "hour_cos"]  # ลำดับตรง matrix_trailing_lite ในสคริปต์ทดลอง
+IMPUTATION_FEATURES = ["x0", "nb_now", "dnb", "nb_0", "j", "log1p_j", "hour_sin", "hour_cos"]  # ลำดับต้องตรงกับ matrix_trailing_lite ในสคริปต์ทดลอง
 
 
 def _load_imputation_config():
@@ -1229,7 +1264,7 @@ def impute_target_series(province, df_recent, now=None, fetch=None):
                 break
         if not w:
             if j == k:
-                return df_recent, None  # ไม่มีเพื่อนบ้านที่ใช้ได้ "ตอนนี้" -> ไม่เติม (กลับไปพฤติกรรมเดิม)
+                return df_recent, None  # ตอนนี้ไม่มีเพื่อนบ้านให้ใช้ ไม่เติมค่า ทำแบบเดิม
             rows.append((tau, max(x0, 0.0)))
             continue
         w, v_tau, v_0 = np.array(w), np.array(v_tau), np.array(v_0)
@@ -1341,8 +1376,8 @@ def migrate_province_column():
         )
         existing = {r[0] for r in cur.fetchall()}
         if new_constraint_name not in existing:
-            for name in existing:  # ลบ unique constraint เก่า (ไม่รวม province) 
-                cur.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}")  # pg_constraint catalog เอง ไม่ใช่ input ภายนอก
+            for name in existing:  # ลบ unique constraint เก่าที่ยังไม่มี province
+                cur.execute(f"ALTER TABLE {table} DROP CONSTRAINT {name}")  # ชื่อมาจาก pg_constraint เอง ไม่ใช่ input จากผู้ใช้
             new_cols = ", ".join(unique_cols + ["province"])
             cur.execute(f"ALTER TABLE {table} ADD CONSTRAINT {new_constraint_name} UNIQUE ({new_cols})")
     conn.commit()
@@ -1354,8 +1389,8 @@ migrate_province_column()
 
 
 def migrate_notification_trend_columns():
-    # เก็บผล classify_daily_trend() ของแต่ละ snapshot ไว้ด้วย (ข้อ 3 ของฟีเจอร์แจ้งเตือนเพิ่มเติม) — nullable
-    # เพราะแถวเก่าก่อน migration นี้ไม่มีค่าย้อนหลังให้คำนวณใหม่ (forecast list ตอนนั้นไม่ได้ถูกเก็บไว้)
+    # เก็บผล classify_daily_trend() ของแต่ละรอบด้วย (ใช้กับการแจ้งเตือนเรื่องแนวโน้ม)
+    # เป็น nullable เพราะแถวเก่าคำนวณย้อนหลังไม่ได้ ตอนนั้นไม่ได้เก็บค่าพยากรณ์ไว้
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("ALTER TABLE notification_log ADD COLUMN IF NOT EXISTS trend_direction TEXT")
@@ -1448,7 +1483,7 @@ def build_feature_row(df_recent, current_weather, province_meta, neighbor=None, 
         "pm25_roll_std_6": roll_std_6,
         "pm25_roll_mean_24": roll_mean_24,
         "pm25_roll_std_24": roll_std_24,
-        # climatology (weather_climatology) ส่งค่าเฉลี่ย sin/cos มาตรงๆ (ตรงกับที่ทดลอง) — ค่าจริงจาก Open-Meteo คิดจากองศาตามเดิม
+        # ค่าจาก climatology ส่ง sin/cos เฉลี่ยมาแล้ว (ตรงกับตอนทดลอง) ค่าจริงจาก Open-Meteo คิดจากองศาเหมือนเดิม
         "wind_dir_sin": current_weather.get("_wind_dir_sin", np.sin(2 * np.pi * wind_dir_deg / 360)),
         "wind_dir_cos": current_weather.get("_wind_dir_cos", np.cos(2 * np.pi * wind_dir_deg / 360)),
         "pressure": current_weather["surface_pressure"],
@@ -1531,10 +1566,9 @@ PM25_LEVELS = [
 ]
 
 _GENERIC_CAUTION_KEYWORDS = [
-    # "ลด"+"กิจกรรมกลางแจ้ง" ถูกตัดออก (เคยอยู่ตรงนี้) — "ลด" เป็นคำทั่วไปเกินไป (ใช้บ่อยตอนพูดว่า "ฝุ่นลดลง"
-    # ซึ่งเป็นข่าวดี) พบจริงว่าทำให้ข้อความที่ถูกต้องสมบูรณ์ถูก reject ผิดๆ ตอนทดสอบกับ Gemini จริง เพราะ "ลด" ใน
-    # ประโยคนึง (เช่น "ฝุ่นลดลง") บังเอิญอยู่ในระยะ max_gap=20 ตัวอักษรจาก "กิจกรรมกลางแจ้ง" ในอีกประโยคที่ไม่
-    # เกี่ยวข้องกันเลย — "หลีกเลี่ยง"/"ระคายเคือง" เป็นคำเฉพาะเจาะจงกว่ามาก ไม่มีปัญหานี้ เก็บไว้ตามเดิม
+    # เคยมีคู่ "ลด" + "กิจกรรมกลางแจ้ง" ตรงนี้ แต่ตัดออกแล้ว เพราะ "ลด" ใช้บ่อยในความหมายดี เช่น "ฝุ่นลดลง"
+    # ตอนลองกับ Gemini จริง ข้อความที่ถูกต้องโดนปัดตก เพราะ "ลด" ในประโยคหนึ่งบังเอิญอยู่ห่างไม่เกิน 20 ตัวอักษร
+    # จาก "กิจกรรมกลางแจ้ง" ในอีกประโยค ส่วน "หลีกเลี่ยง" กับ "ระคายเคือง" เจาะจงพอ ไม่มีปัญหานี้
     ("ปานกลาง", [("หลีกเลี่ยง", "กิจกรรมกลางแจ้ง"), "ระคายเคือง"]),
 ]
 
@@ -1554,7 +1588,7 @@ def pm25_status(value):
     return _classify_pm25_level(value)
 
 
-# ===== NLG Safety Check  =====
+# ===== NLG Safety Check =====
 _HEALTH_MESSAGE_TEMPLATES = {
     "ดีมาก": "คุณภาพอากาศอยู่ในเกณฑ์ดีมาก สามารถทำกิจกรรมกลางแจ้งได้ตามปกติ",
     "ดี": "คุณภาพอากาศอยู่ในเกณฑ์ดี สามารถทำกิจกรรมกลางแจ้งได้ตามปกติ",
@@ -1569,9 +1603,10 @@ def _level_index(level_name):
 
 
 def level_transition(current_pm25, previous_pm25):
-    """ข้อ 1 ของฟีเจอร์แจ้งเตือนเพิ่มเติม "ระดับเปลี่ยนสถานะ" — คืน None ถ้าอยู่ระดับเดียวกัน (หรือไม่มีค่า
-    ก่อนหน้าให้เทียบ) ไม่งั้นคืน dict บอกทิศทาง/จำนวนขั้นที่เปลี่ยน ใช้ _level_index() เทียบอันดับ ไม่ใช่เทียบ
-    ชื่อ string ตรงๆ เพราะต้องรู้ทิศทาง (แย่ลง/ดีขึ้น) ด้วย"""
+    """เช็คว่าระดับฝุ่นเปลี่ยนจากครั้งก่อนไหม
+
+    คืน None ถ้าระดับเท่าเดิมหรือไม่มีค่าก่อนหน้า ถ้าเปลี่ยนจะคืน dict บอกว่าแย่ลงหรือดีขึ้นและข้ามไปกี่ขั้น
+    ใช้ _level_index() เทียบลำดับ เพราะเทียบชื่อระดับตรงๆ จะไม่รู้ทิศทาง"""
     if previous_pm25 is None:
         return None
     from_level = pm25_status(previous_pm25)
@@ -1637,11 +1672,10 @@ def _mentioned_levels(message_text):
             for start, end in _find_keyword_occurrences(message_text, kw, max_gap=_MAX_FLEX_GAP_STATUS):
                 all_occurrences.append((start, end, level_name, is_flexible))
 
-    # flexible match (เช่น ("อากาศ","ดี")) เป็นแค่ตัวสำรองไว้ใช้ตอนไม่มี keyword ตรงตัว (literal) เจอเลยในทั้ง
-    # ข้อความ — ถ้ามี literal match อยู่แล้วที่ไหนก็ได้ในข้อความ (ไม่ว่าระดับไหน) ไม่ให้ flexible match ของระดับอื่น
-    # มาเพิ่มเป็น mention ซ้อนอีก เพราะมักเป็นแค่คำบรรยายทั่วไปที่ไม่เกี่ยวกับการประกาศระดับ (เจอจริง: ข้อความประกาศ
-    # "ดีมาก" ไปแล้วตอนต้น แต่ท้ายประโยคพูด "สภาพอากาศที่ดีนี้" เป็นคำบรรยายทั่วไป ไม่ใช่การประกาศระดับ "ดี" ซ้ำ
-    # ทำให้ false-reject เพราะดูเหมือนพูดถึง 2 ระดับ)
+    # คำแบบยืดหยุ่น (เช่น ("อากาศ","ดี")) ใช้เฉพาะตอนที่ไม่เจอคำตรงตัวเลยในข้อความ
+    # ถ้าเจอคำตรงตัวที่ไหนแล้ว ไม่นับคำยืดหยุ่นของระดับอื่นเพิ่ม เพราะส่วนใหญ่เป็นแค่คำบรรยาย
+    # เคยเจอ: ข้อความบอก "ดีมาก" ตอนต้น แล้วท้ายประโยคพูดว่า "สภาพอากาศที่ดีนี้" เลยถูกมองว่าพูดถึง 2 ระดับ
+    # แล้วโดนปัดตกทั้งที่ข้อความถูก
     if any(not is_flexible for _, _, _, is_flexible in all_occurrences):
         all_occurrences = [o for o in all_occurrences if not o[3]]
 
@@ -1670,16 +1704,14 @@ def _mentions_generic_caution_below(message_text, actual_idx):
     return False
 
 
-# เช็คเฉพาะตอนคำนวณแนวโน้มได้ชัดเจน ("up"/"down" จาก classify_daily_trend) — ตอน "flat" ปล่อยผ่านเสมอ เพราะคำทั่วไป
-# เช่น "ลดลงเล็กน้อย" ใช้บรรยายความผันผวนเล็กๆ ได้โดยไม่ได้ขัดแย้งกับ "ทรงตัว" จริงๆ (เข้มงวดเกินจะ false-reject ข้อความ
-# ที่ถูกต้องอยู่แล้ว เหมือนที่เจอใน tests/manual/test_nlg_safety_check.py เคส (e))
+# เช็คเฉพาะตอนที่แนวโน้มชัด ("up"/"down") ถ้า "flat" ปล่อยผ่าน เพราะคำอย่าง "ลดลงเล็กน้อย" ใช้บรรยาย
+# การแกว่งเล็กๆ ได้โดยไม่ได้ขัดกับคำว่าทรงตัว ถ้าเข้มเกินจะปัดตกข้อความที่ถูก (เคส (e) ใน
+# tests/manual/test_nlg_safety_check.py)
 #
-# ต้องเช็คแบบมีคำว่า "แนวโน้ม" อยู่ใกล้ๆ ด้วย (ไม่ใช่แค่หาคำว่า "ลดลง"/"สูงขึ้น" เดี่ยวๆ ทั้งข้อความ) — ทดสอบจริงกับ
-# Gemini พบว่าส่วน (2) ของ prompt (สาเหตุจาก SHAP factor) มักมีคำพวกนี้ปนอยู่แล้วเพื่อบรรยาย "ปัจจัยย่อย" (เช่น
-# "ฝุ่นจากพื้นที่ใกล้เคียงลดลง" ซึ่งเป็นสาเหตุหนึ่ง ไม่ใช่ข้อสรุปแนวโน้มรวม) ถ้าจับแบบเจอคำเดี่ยวๆ ทั้งข้อความจะ
-# false-reject ข้อความที่ถูกต้องอยู่แล้วบ่อยมาก เพราะ prompt สั่งให้พูดถึงปัจจัยพวกนี้อยู่แล้ว — การกำหนดให้ต้องอยู่
-# ใกล้คำว่า "แนวโน้ม" (คำที่ _trend_fact_th() ใช้เองตอนป้อนข้อเท็จจริงให้ Gemini เขียนตาม) ปลอดภัยกว่ามาก เพราะ
-# Gemini มักเอาคำนี้มาใช้ซ้ำตอนพูดถึง "แนวโน้มรวม" จริงๆ ตามที่สั่งไว้ใน prompt ข้อ (1)
+# ต้องมีคำว่า "แนวโน้ม" อยู่ใกล้ๆ ด้วย ไม่ใช่แค่เจอ "ลดลง" หรือ "สูงขึ้น" ที่ไหนก็ได้ในข้อความ
+# เพราะส่วนที่อธิบายสาเหตุจาก SHAP มักมีคำพวกนี้อยู่แล้ว เช่น "ฝุ่นจากพื้นที่ใกล้เคียงลดลง" ซึ่งเป็นปัจจัยย่อย
+# ไม่ใช่สรุปแนวโน้มรวม ส่วน "แนวโน้ม" เป็นคำที่ _trend_fact_th() ใส่ใน prompt เอง Gemini จึงมักใช้คำนี้
+# ตอนพูดถึงแนวโน้มรวมจริงๆ
 _TREND_CONTRADICTION_KEYWORDS = {
     "up": ["ลดลง", "ดีขึ้น"],
     "down": ["สูงขึ้น", "เพิ่มขึ้น", "แย่ลง"],
@@ -1703,11 +1735,12 @@ def _fallback_message(level):
     return _HEALTH_MESSAGE_TEMPLATES[level]
 
 
-# ตัวอักษรที่ข้อความ NLG ควรมีได้ (whitelist): อักษรไทย ตัวเลข ช่องว่าง/ขึ้นบรรทัด และเครื่องหมายพื้นฐาน — อย่างอื่น
-# (อังกฤษ รัสเซีย จีน emoji ฯลฯ) = token หลุดของโมเดล เคยเจอจริง 2 ครั้ง: "ช่วย Aสมดุลกันไว้" (2026-11-25 ขอนแก่น)
-# และ "ให้อยружиลดลง" (2026-11-02 อุบลฯ) — 571 ข้อความ Gemini ที่เหลือใช้แค่ไทย/ตัวเลข/ช่องว่าง/" . ขึ้นบรรทัด (CHANGELOG 280)
+# ตัวอักษรที่ยอมให้มีในข้อความ NLG: อักษรไทย ตัวเลข ช่องว่าง ขึ้นบรรทัด และเครื่องหมายพื้นฐาน
+# ถ้ามีอย่างอื่น (อังกฤษ รัสเซีย จีน emoji) แปลว่าโมเดลพ่น token หลุดมา เคยเจอ 2 ครั้ง:
+# "ช่วย Aสมดุลกันไว้" (2026-11-25 ขอนแก่น) และ "ให้อยружиลดลง" (2026-11-02 อุบลฯ)
+# อีก 571 ข้อความที่เหลือใช้แค่ไทย ตัวเลข ช่องว่าง เครื่องหมายคำพูด จุด และขึ้นบรรทัด
 _NLG_DISALLOWED_CHAR_RE = re.compile(r"[^฀-๿0-9\s.,\"'()\-%:“”‘’–]")
-# คำที่ไม่ใช่อักษรไทยแต่อนุญาตเป็นคำๆ (ตัดออกก่อนตรวจ) — เพิ่มที่นี่ถ้า prompt จะให้พูดถึงคำเหล่านี้
+# คำที่ไม่ใช่ภาษาไทยแต่ยอมให้มี (ตัดออกก่อนตรวจ) ถ้า prompt จะให้พูดคำอื่นอีกให้เพิ่มตรงนี้
 _NLG_ALLOWED_FOREIGN_TOKENS = ("PM2.5", "N95")
 
 
@@ -1730,7 +1763,7 @@ def validate_health_message(message_text, predicted_pm25, risk_group="ทั่�
     actual_level = _classify_pm25_level(predicted_pm25)
     actual_idx = _level_index(actual_level)
 
-    # ตัวอักษรนอก whitelist (อังกฤษ/รัสเซีย/จีน/emoji…) = token หลุดของโมเดล — ดู _NLG_DISALLOWED_CHAR_RE
+    # มีตัวอักษรนอก whitelist แปลว่า token หลุด ดู _NLG_DISALLOWED_CHAR_RE
     if _has_disallowed_chars(message_text):
         return False, actual_level, _fallback_message(actual_level)
 
@@ -1740,20 +1773,20 @@ def validate_health_message(message_text, predicted_pm25, risk_group="ทั่�
 
     mentioned_indices = [_level_index(name) for name in mentioned_levels]
     if any(idx > actual_idx for idx in mentioned_indices):
-        return False, actual_level, _fallback_message(actual_level)  # ข้อความรุนแรงเกินจริง
+        return False, actual_level, _fallback_message(actual_level)  # บอกว่าแย่กว่าความจริง
     if all(idx < actual_idx for idx in mentioned_indices):
-        return False, actual_level, _fallback_message(actual_level)  # ข้อความประเมินต่ำเกินไป
-    # เช็คทุก risk_group เหมือนกัน (ไม่ใช่แค่ "ทั่วไป") — คำเตือนระดับสูงกว่าจริงผิดสำหรับทุกกลุ่ม ไม่ใช่แค่กลุ่มทั่วไป
+        return False, actual_level, _fallback_message(actual_level)  # บอกว่าดีกว่าความจริง
+    # เช็คทุกกลุ่มเสี่ยง ไม่ใช่แค่กลุ่มทั่วไป เพราะเตือนแรงเกินจริงก็ผิดสำหรับทุกกลุ่ม
     if _mentions_generic_caution_below(message_text, actual_idx):
-        return False, actual_level, _fallback_message(actual_level)  # คำเตือนทั่วไปที่สูงกว่า floor ของระดับจริง
+        return False, actual_level, _fallback_message(actual_level)  # ใช้คำเตือนของระดับที่สูงกว่าความจริง
     if _mentions_contradicting_trend(message_text, trend):
-        return False, actual_level, _fallback_message(actual_level)  # พูดแนวโน้มสวนทางกับที่คำนวณได้จริง
+        return False, actual_level, _fallback_message(actual_level)  # พูดแนวโน้มสวนกับที่คำนวณได้
 
     return True, actual_level, message_text
 
 
 # ===== NLG Generation =====
-# แปลงค่าพยากรณ์เป็นคำอธิบายไทยสั้นๆ ผ่าน Gemini ตรวจด้วย validate_health_message() ก่อนคืนค่าเสมอ
+# แปลงค่าพยากรณ์เป็นคำอธิบายภาษาไทยสั้นๆ ผ่าน Gemini และต้องผ่าน validate_health_message() ก่อนเสมอ
 try:
     _gemini_client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
 except Exception as e:
@@ -1767,11 +1800,11 @@ GEMINI_MAX_RETRIES = 3
 _gemini_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini-nlg")
 
 
-GEMINI_MIN_CALL_SPACING_S = 4.5  # >4.0s (=60/15) เผื่อ margin
+GEMINI_MIN_CALL_SPACING_S = 4.5  # มากกว่า 4.0 วินาที (60/15) เผื่อไว้นิดหน่อย
 _gemini_rate_lock = threading.Lock()
 _gemini_last_call_started_at = [0.0]
 
-# ชื่อ feature ทางเทคนิค  คำอธิบายภาษาไทยที่คนทั่วไปเข้าใจ ใช้ตอนสร้าง prompt ส่งให้ Gemini
+# ชื่อ feature -> คำอธิบายภาษาไทยที่คนทั่วไปเข้าใจ ใช้ตอนสร้าง prompt ให้ Gemini
 _FEATURE_NAME_TH = {
     "pm25_lag_1": "ค่าฝุ่นเมื่อชั่วโมงที่แล้ว",
     "pm25_lag_3": "ค่าฝุ่นเมื่อ 3 ชั่วโมงก่อน",
@@ -1800,12 +1833,11 @@ _FEATURE_NAME_TH = {
     "nb_trend_12h": "แนวโน้มฝุ่นของจังหวัดข้างเคียง",
 }
 
-# คำอธิบายเชิงบรรยาย (ซ่อนชื่อ feature ดิบ เช่น "pm25_lag_3", พูดถึงปรากฏการณ์แทน) ต่อคู่ (feature, ทิศทาง
-# SHAP) ใช้กับ /api/forecast/shap ให้ผู้ใช้ทั่วไปอ่านแล้วเข้าใจทันทีแบบเดียวกับที่ daily NLG ทำกับข้อความสรุป
-# รายวัน — เขียนเฉพาะคู่ที่มีเหตุผลเชิงอุตุนิยมวิทยาที่ยืนยันได้ชัดเจน (อิงทิศทางเดียวกับ
-# METEOROLOGICAL_HYPOTHESES ใน scripts/evaluation/shap_analysis.py ซึ่งผ่านการเช็ค plausibility กับข้อมูลจริงแล้ว)
-# ส่วนที่ไม่มีสมมติฐานยืนยันชัดเจน (temp, wind_dir, lat/lon, roll_std) ปล่อย fallback ไปใช้ _FEATURE_NAME_TH
-# ตรงๆ แทนที่จะเดาเหตุผลที่ไม่ได้ตรวจสอบมาเขียนเป็นคำอธิบายฟันธง
+# คำอธิบายของแต่ละคู่ (feature, ทิศทาง SHAP) สำหรับ /api/forecast/shap เล่าเป็นปรากฏการณ์แทนชื่อ feature ดิบ
+# อย่าง "pm25_lag_3" ให้คนทั่วไปอ่านรู้เรื่องเหมือนข้อความสรุปรายวัน
+# เขียนเฉพาะคู่ที่มีเหตุผลทางอุตุนิยมวิทยาชัดเจน อิงทิศทางเดียวกับ METEOROLOGICAL_HYPOTHESES
+# ใน scripts/evaluation/shap_analysis.py ที่เช็คกับข้อมูลจริงแล้ว ตัวที่ยังไม่มีเหตุผลยืนยัน (temp, wind_dir,
+# lat/lon, roll_std) ใช้ชื่อจาก _FEATURE_NAME_TH แทน ไม่เดาเหตุผลมาเขียนให้ดูมั่นใจ
 _FACTOR_NARRATIVE_TH = {
     ("pm25_lag_1", "up"): "ค่าฝุ่นชั่วโมงที่แล้วยังอยู่ในระดับสูง",
     ("pm25_lag_1", "down"): "ค่าฝุ่นชั่วโมงที่แล้วเริ่มลดลง",
@@ -1856,13 +1888,14 @@ _USER_GROUP_TONE = {
     ),
 }
 
-# ใช้ตรวจ risk_group ตอนสมัคร/แก้โปรไฟล์ — ผูกกับโทน NLG รายวันและ alert threshold แล้ว
+# ใช้ตรวจ risk_group ตอนสมัครและแก้โปรไฟล์ ค่านี้มีผลกับโทนของ NLG และเกณฑ์เตือน
 VALID_RISK_GROUPS = set(_USER_GROUP_TONE.keys())
 
-# คำแนะนำเจาะจงต่อ (risk_group, ระดับ PM2.5 จริง) ใช้เสริม _USER_GROUP_TONE ด้านบนใน prompt (ไม่ได้แทนที่ — ห้าม
-# ลบ/แก้ _USER_GROUP_TONE เพราะ tests/manual/test_risk_group_e2e.py เช็ค string ของมันตรงๆ) ส่งเป็น "แนวทางให้เลือกใช้"
-# ไม่ใช่ข้อความบังคับยกคำ — ยังต้องผ่าน _mentions_generic_caution_below เหมือนข้อความอื่น (ไม่ใช่ safety bypass)
-# หมายเหตุ: ร่างโดยอิงโทนเดิม + ตัวอย่างจากเอกสาร ไม่ใช่คำแนะนำทางการแพทย์ ควรให้ผู้ใช้ทบทวนเนื้อหาก่อน ship จริง
+# คำแนะนำเฉพาะของแต่ละ (กลุ่มเสี่ยง, ระดับฝุ่นจริง) ใส่เพิ่มใน prompt คู่กับ _USER_GROUP_TONE ไม่ได้แทน
+# ห้ามลบหรือแก้ _USER_GROUP_TONE เพราะ tests/manual/test_risk_group_e2e.py เช็คข้อความตรงๆ
+# ส่งไปเป็นแนวทางให้ Gemini เลือกใช้ ไม่ได้บังคับให้ยกไปทั้งประโยค และยังต้องผ่าน
+# _mentions_generic_caution_below เหมือนข้อความอื่น
+# หมายเหตุ: ร่างจากโทนเดิมกับตัวอย่างในเอกสาร ไม่ใช่คำแนะนำทางการแพทย์ ควรทบทวนก่อนใช้จริง
 _RISK_GROUP_ACTION_HINTS = {
     ("ทั่วไป", "ดีมาก"): "ทำกิจกรรมกลางแจ้งได้เต็มที่ตามปกติ",
     ("ทั่วไป", "ดี"): "ทำกิจกรรมกลางแจ้งได้ตามปกติ",
@@ -1886,13 +1919,13 @@ def _action_hint_th(risk_group, status):
     return _RISK_GROUP_ACTION_HINTS.get((risk_group, status), "")
 
 
-# การ์ด "คำแนะนำวันนี้" ในหน้าแรก (CHANGELOG 270) — ข้อป้องกันตัวเป็นไอคอน 0-4 ข้อต่อ (กลุ่มเสี่ยง, ระดับฝุ่น)
-# ตั้งใจไม่มีเรื่องออกแรง/เวลาที่เหมาะ (อยู่ในการ์ด "ความเสี่ยงจากฝุ่นตามกิจกรรม" ที่เดียว กันคำแนะนำซ้ำ)
-# ส่งแค่ id ให้ frontend — ข้อความ/ไอคอน/คำแปลอยู่ฝั่ง frontend (DailyAdviceCard.vue) เพราะต้องสลับภาษาได้
-# แยกจาก _RISK_GROUP_ACTION_HINTS ด้านบน (อันนั้นเป็นประโยคเดียวสำหรับ NLG รายวัน ไม่แตะ)
-# ข้อความร่างเอง ยังไม่ได้เทียบเอกสารกรมควบคุมโรค — ควรเทียบก่อนอ้างอิงในเล่ม
+# การ์ด "คำแนะนำวันนี้" หน้าแรก แสดงไอคอนวิธีป้องกันตัว 0-4 ข้อตามกลุ่มเสี่ยงและระดับฝุ่น
+# ไม่มีเรื่องออกแรงหรือเวลาที่เหมาะ เพราะอยู่ในการ์ดความเสี่ยงตามกิจกรรมแล้ว
+# ส่งไปแค่ id ส่วนข้อความ ไอคอน และคำแปลอยู่ใน DailyAdviceCard.vue เพราะต้องสลับภาษาได้
+# คนละอันกับ _RISK_GROUP_ACTION_HINTS ข้างบนซึ่งใช้กับ NLG รายวัน
+# ข้อความร่างเอง ยังไม่ได้เทียบกับเอกสารกรมควบคุมโรค ควรเทียบก่อนอ้างในเล่ม
 PROTECTIVE_ADVICE_ITEMS = ("mask", "n95", "window", "purifier", "symptom", "medicine")
-PROTECTIVE_ADVICE_RULES = {  # risk_group -> ระดับ PM2.5 -> item ids (ลำดับ = ลำดับไอคอน, สูงสุด 4)
+PROTECTIVE_ADVICE_RULES = {  # risk_group -> ระดับฝุ่น -> item id (เรียงตามลำดับไอคอน ไม่เกิน 4)
     "ทั่วไป": {
         "ดีมาก": [], "ดี": [], "ปานกลาง": ["symptom"],
         "เริ่มมีผลกระทบต่อสุขภาพ": ["mask", "window", "symptom"],
@@ -1912,9 +1945,11 @@ PROTECTIVE_ADVICE_RULES = {  # risk_group -> ระดับ PM2.5 -> item ids (
 
 
 def protective_advice_config(risk_group):
-    """ตารางกฎทั้ง 5 ระดับของกลุ่มเสี่ยงนี้ (ไม่ใช่แค่ระดับตอนนี้) — frontend เลือกแถวเองจาก current.status สดๆ
-    เพราะค่า "ตอนนี้" ถูกรีเฟรชฝั่ง client ทุก 2 นาทีผ่าน /api/current_pm25 โดยไม่โหลด /api/forecast ใหม่
-    (pattern เดียวกับ risk_score_config) — risk_group ไม่รู้จัก -> ใช้กลุ่ม "ทั่วไป\""""
+    """ส่งตารางคำแนะนำครบทั้ง 5 ระดับของกลุ่มเสี่ยงนี้ ไม่ใช่แค่ระดับตอนนี้
+
+    หน้าเว็บเลือกแถวเองจาก current.status เพราะค่าตอนนี้รีเฟรชทุก 2 นาทีผ่าน /api/current_pm25
+    โดยไม่ได้โหลด /api/forecast ใหม่ ทำแบบเดียวกับ risk_score_config
+    ถ้าไม่รู้จัก risk_group ที่ส่งมา จะใช้ของกลุ่มทั่วไป"""
     rules = PROTECTIVE_ADVICE_RULES.get(risk_group, PROTECTIVE_ADVICE_RULES["ทั่วไป"])
     return {level: list(ids) for level, ids in rules.items()}
 
@@ -2040,7 +2075,7 @@ def _call_gemini(prompt):
             print(f"[nlg] Gemini call failed ({type(e).__name__})")
         break
 
-    # โมเดลหลักล้มเหลวทุกช่องทางแล้ว (timeout หรือ retry หมด) ลองโมเดลสำรอง 1 ครั้งก่อนยอมแพ้ไป template
+    # โมเดลหลักไม่ได้ผล (timeout หรือลองครบแล้ว) ลองโมเดลสำรองอีกครั้งก่อนไปใช้ template
     print(f"[nlg] primary model ({GEMINI_MODEL}) failed, trying fallback model ({GEMINI_FALLBACK_MODEL})")
     _wait_for_gemini_rate_limit()
     text, e = _call_single_gemini_attempt(GEMINI_FALLBACK_MODEL, prompt)
@@ -2055,8 +2090,10 @@ def _call_gemini(prompt):
 
 
 def get_thai_now():
-    """เวลาไทย (Asia/Bangkok) — แยกฟังก์ชันให้ test monkeypatch ได้ ห้ามใช้วันที่ฝั่ง UTC ตรงๆ
-    (ต่างโซนเวลาเกือบครึ่งวัน จะข้ามวันผิดช่วง 17:00-23:59 UTC)"""
+    """เวลาปัจจุบันตามเวลาไทย (Asia/Bangkok)
+
+    แยกเป็นฟังก์ชันไว้ให้เทส monkeypatch ได้ อย่าใช้วันที่จาก UTC ตรงๆ เพราะช่วง 17:00-23:59 UTC
+    ของไทยขึ้นวันใหม่ไปแล้ว"""
     return pd.Timestamp.now(tz="UTC").tz_convert("Asia/Bangkok")
 
 
@@ -2097,7 +2134,7 @@ def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanat
 
 
 REP_HORIZON_FOR_SHAP = 12
-NLG_REGENERATE_ON_INVALID = 1  # ขอ Gemini ใหม่กี่ครั้งเมื่อข้อความไม่ผ่าน validate_health_message (0 = พฤติกรรมเดิม)
+NLG_REGENERATE_ON_INVALID = 1  # ถ้าข้อความไม่ผ่าน validate_health_message ขอ Gemini ใหม่กี่ครั้ง (0 = ไม่ขอใหม่)
 
 
 def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group="ทั่วไป"):
@@ -2114,9 +2151,9 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
 
     prompt = _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group, trend)
 
-    # ข้อความไม่ผ่าน safety check ส่วนใหญ่เป็นอาการสุ่มของโมเดล (token หลุด / พูดระดับเพี้ยน) ขอใหม่ได้ 1 ครั้ง
-    # ก่อนตกไป template ที่ไม่มีคำอธิบายจาก SHAP (CHANGELOG 280) — Gemini ล้ม (None) ไม่ขอซ้ำ เพราะ
-    # _call_gemini() retry + fallback model ไปแล้ว
+    # ข้อความที่ไม่ผ่านส่วนใหญ่เป็นความผิดพลาดแบบสุ่มของโมเดล (token หลุด พูดระดับผิด) ขอใหม่ได้ 1 ครั้ง
+    # ก่อนตกไปใช้ template ที่ไม่มีคำอธิบายจาก SHAP
+    # ถ้า Gemini ตอบ None ไม่ขอใหม่ เพราะ _call_gemini() ลองซ้ำและใช้โมเดลสำรองไปแล้ว
     for attempt in range(1 + NLG_REGENERATE_ON_INVALID):
         message_text = _call_gemini(prompt)
         if not message_text:
@@ -2124,8 +2161,8 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
         is_valid, _, final_message = validate_health_message(message_text, daily_avg_pm25, risk_group, trend)
         if is_valid:
             return daily_avg_pm25, final_message, False
-        # log ข้อความดิบที่ Gemini ตอบมาไว้ด้วย (ไม่ใช่แค่บอกว่า fail) เพื่อให้ปรับ keyword list ใน
-        # PM25_LEVELS/_TREND_CONTRADICTION_KEYWORDS ได้จากของจริง แทนการเดา
+        # log ข้อความที่ Gemini ตอบมาจริงๆ ด้วย ไม่ใช่แค่บอกว่าไม่ผ่าน
+        # เอาไว้ปรับรายการคำใน PM25_LEVELS/_TREND_CONTRADICTION_KEYWORDS จากของจริง
         action = "ขอข้อความใหม่" if attempt < NLG_REGENERATE_ON_INVALID else "ใช้ fallback template"
         print(f"[nlg-daily] safety check failed (ครั้งที่ {attempt + 1}, level '{status}', trend={trend}) — {action}. "
               f"ข้อความที่ถูกปฏิเสธ: {message_text!r}")
@@ -2154,6 +2191,22 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
         print(f"[nlg-daily] generation failed for {date_thai} ({risk_group}, {province}): {e}")
 
 
+def _daily_nlg_time_th(generated_at_utc):
+    """แปลงเวลาที่สร้างสรุป (ISO UTC จาก daily_nlg_log) เป็น "HH:MM" เวลาไทย ไว้แสดงบนการ์ดสรุปวันนี้
+
+    ไม่มีค่าหรืออ่านไม่ออกจะคืน None ห้ามทำให้ /api/forecast ล้มเพราะป้ายเวลา
+    """
+    if not generated_at_utc:
+        return None
+    try:
+        ts = pd.Timestamp(generated_at_utc)
+        if ts.tzinfo is None:
+            ts = ts.tz_localize("UTC")
+        return ts.tz_convert("Asia/Bangkok").strftime("%H:%M")
+    except (ValueError, TypeError):
+        return None
+
+
 def get_today_daily_nlg(risk_group, province):
     date_thai = get_thai_now().strftime("%Y-%m-%d")
     row = get_daily_nlg_row(date_thai, risk_group, province)
@@ -2163,12 +2216,15 @@ def get_today_daily_nlg(risk_group, province):
             "daily_avg_pm25": None,
             "explanation": "กำลังเตรียมข้อมูลสำหรับวันนี้",
             "used_fallback": None,
+            "generated_at_th": None,
         }
     return {
         "date_thai": row["date_thai"],
         "daily_avg_pm25": row["daily_avg_pm25"],
         "explanation": row["explanation_text"],
         "used_fallback": row["used_fallback"],
+        # เวลาที่สร้างสรุปจริง กลุ่มเสี่ยงอื่นนอกจากทั่วไปสร้างตอนมีคนเปิดดูครั้งแรกของวัน ไม่ใช่ 06:00 เสมอ
+        "generated_at_th": _daily_nlg_time_th(row.get("generated_at_utc")),
     }
 
 
@@ -2190,7 +2246,7 @@ def summarize_errors(all_errors, live_errors):
 # ===== Core forecast pipeline =====
 
 class DataUnavailableError(RuntimeError):
-    """OpenAQ ไม่มี reading ของจังหวัดเป้าหมายเลยใน 72 ชม.ล่าสุด (สถานีขัดข้อง) — /api/forecast ตอบ 503 แทน 500"""
+    """OpenAQ ไม่มีข้อมูลของจังหวัดนี้เลยใน 72 ชม. ที่ผ่านมา (สถานีน่าจะเสีย) ให้ /api/forecast ตอบ 503 แทน 500"""
 
 
 def _nan_to_none(x):
@@ -2198,11 +2254,13 @@ def _nan_to_none(x):
 
 
 def get_hourly_weather_cached(province_meta):
-    """fetch_hourly_weather_openmeteo() พร้อม cache (TTL HOURLY_WEATHER_TTL_S) — เดิมจุดนี้ไม่มี cache เลย
-    ยิง Open-Meteo ใหม่ทุกครั้งที่มีคนเปิด/รีเฟรชพยากรณ์จังหวัดไหนก็ได้ เป็นจุดที่กินโควตารายวันมากที่สุด
-    (เทียบกับ get_current_weather() ที่มี cache 10 นาทีอยู่แล้ว) ถ้าดึงสดไม่ได้เลย (เช่น โควตารายวันหมด)
-    จะใช้ค่า cache เก่าต่อได้ไม่เกิน HOURLY_WEATHER_STALE_MAX_AGE_H ชม. ก่อนจะคืน {} (เลียน pattern
-    get_current_weather() ทุกจุด) คืน dict เวลา(floor ชม.)->(temp, precip_prob, weather_code) หรือ {}"""
+    """fetch_hourly_weather_openmeteo() แบบมีแคช อายุ HOURLY_WEATHER_TTL_S
+
+    ก่อนมีแคช ทุกครั้งที่มีคนเปิดหรือรีเฟรชหน้าพยากรณ์จะยิง Open-Meteo ใหม่ จุดนี้กินโควตารายวันมากที่สุด
+    ถ้าดึงใหม่ไม่ได้ (เช่นโควตาหมด) จะใช้ค่าในแคชต่อได้ไม่เกิน HOURLY_WEATHER_STALE_MAX_AGE_H ชม.
+    เกินนั้นคืน {} ทำแบบเดียวกับ get_current_weather()
+
+    คืน dict ที่ key เป็นเวลา (ปัดลงเป็นชั่วโมง) และ value เป็น (temp, precip_prob, weather_code)"""
     prov = province_meta["province_en"]
     now = time.monotonic()
     with _WEATHER_LOCK:
@@ -2231,20 +2289,18 @@ def get_hourly_weather_cached(province_meta):
 
 
 def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, live_now=None):
-    """รวม PM2.5+สภาพอากาศ 'จริง' ของ 24 ชม.ที่ผ่านมา กับ PM2.5 พยากรณ์ 24 ชม.ข้างหน้า (จาก forecast[] ที่คำนวณ
-    ไปแล้ว บวกอุณหภูมิ/โอกาสฝนรายชั่วโมงจาก Open-Meteo) เป็นเส้นเวลาเดียว 49 จุด สำหรับกราฟ 'พยากรณ์อากาศ'
-    รายชั่วโมงฝั่ง frontend (เลื่อนดูอดีตได้) — ล้มเหลวได้แบบไม่กระทบ /api/forecast เดิม (คืน [] ให้ frontend
-    fallback ไปโหมดไม่มีสภาพอากาศ/อดีต)
+    """รวม 24 ชม. ที่ผ่านมากับพยากรณ์ 24 ชม. ข้างหน้าเป็นเส้นเวลาเดียว 49 จุด ใช้กับกราฟรายชั่วโมงบนหน้าเว็บ
 
-    weather_by_hour: ผลจาก get_hourly_weather_cached(province_meta) — ย้ายมาดึง "ล่วงหน้า" แบบขนานกับ
-    target/weather/fire ตั้งแต่ build_live_feature_row() แทนที่จะดึงตรงนี้ (เดิมดึงตอนนี้เลย ต้องรอจน
-    model ทำนายครบ 24 horizon เสร็จก่อนจะเริ่มดึงได้ ทั้งที่ไม่ได้ขึ้นกับ forecast เลย)
+    ฝั่งอดีตเป็น PM2.5 และอากาศที่วัดได้จริง ฝั่งอนาคตเป็นค่าจาก forecast[] บวกอุณหภูมิกับโอกาสฝนจาก Open-Meteo
+    ถ้าพังจะคืน [] หน้าเว็บจะแสดงแบบไม่มีอากาศและไม่มีอดีตแทน /api/forecast ไม่ล้มตาม
 
-    live_now: ผลจาก get_air4thai_live() (หรือ None) — ถ้ามี ใช้ค่า pm25 สดของ Air4Thai ที่จุด "ตอนนี้" เท่านั้น
-    ข้อมูลย้อนหลังเป็น OpenAQ ล้วน (เคยลองใช้ Air4Thai ด้วยใน CHANGELOG 188 แล้วย้อนกลับใน 189: ผู้ใช้เทียบ
-    ข้อมูลจริงแล้วพบว่า OpenAQ เป็นค่าเฉลี่ยเคลื่อนที่ 24 ชม. ราบเรียบ ต่างจาก Air4Thai ที่เป็นค่าดิบผันผวนมาก
-    ทำให้เส้นย้อนหลัง(ผันผวน)กับเส้นพยากรณ์ที่เทรนบน OpenAQ (ราบเรียบ)ดูไม่กลืนกัน จึงเลือกคงย้อนหลังเป็น OpenAQ
-    ไว้ ยอมรับว่าจะมีช่องว่าง 1-2 ชม.ก่อนถึง "ตอนนี้" เพราะ OpenAQ ล่าช้ากว่า Air4Thai)"""
+    weather_by_hour: ผลของ get_hourly_weather_cached() ที่ดึงไว้แล้วใน build_live_feature_row() พร้อมข้อมูลอื่น
+    เดิมดึงตรงนี้ เลยต้องรอโมเดลทำนายครบ 24 ชม. ก่อน ทั้งที่ไม่ได้ใช้ผลพยากรณ์เลย
+
+    live_now: ผลของ get_air4thai_live() หรือ None ถ้ามีจะใช้ค่า Air4Thai แค่จุด "ตอนนี้" จุดเดียว
+    ย้อนหลังยังเป็น OpenAQ ทั้งหมด เคยลองใช้ Air4Thai ย้อนหลังด้วย แต่ค่าดิบของ Air4Thai
+    แกว่งมาก ส่วน OpenAQ ที่โมเดลเทรนมาเรียบกว่า ต่อกันแล้วดูไม่เข้ากัน เลยถอยกลับ
+    แลกกับการที่ก่อนถึงจุด "ตอนนี้" อาจมีช่องว่าง 1-2 ชม. เพราะ OpenAQ ช้ากว่า"""
 
     def weather_at(ts):
         return weather_by_hour.get(ts.floor("h"), (None, None, None))
@@ -2255,12 +2311,10 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
         return _nan_to_none(round(pm25_by_hour[ts], 1)) if ts in pm25_by_hour else None
 
     anchor = latest_time.floor("h")
-    # ป้ายเวลาที่โชว์ผู้ใช้สำหรับจุดที่มาจาก OpenAQ (อดีต/anchor) ต้องบวก OPENAQ_DISPLAY_LABEL_SHIFT_H เสมอ
-    # (ดูคำอธิบายที่ค่าคงที่) — การ "ค้นหาค่า PM2.5" (pm25_by_hour) ยังต้องคีย์ด้วยเวลาดิบ (ts/anchor) เป๊ะ
-    # เหมือนเดิม (ค่า PM2.5 ถูกเก็บโดย OpenAQ ภายใต้เวลาดิบนั้น) แต่ "การค้นหาค่าอากาศ" (weather_at, จาก
-    # Open-Meteo ซึ่งไม่มีปัญหา period ambiguity แบบ OpenAQ) ต้องคีย์ด้วยเวลาจริง (ts+label_shift) ถึงจะตรงกับ
-    # ชั่วโมงเดียวกับที่ค่า PM2.5 ของจุดนั้น "หมายถึง" จริงๆ — ไม่งั้นอากาศจะเป็นของชั่วโมงก่อนหน้า 1 ชม.เทียบ
-    # กับป้าย/ค่า PM2.5 ที่โชว์คู่กัน (พบระหว่างตรวจสอบหลังแก้ป้ายเวลา PM2.5 แล้ว ดู CHANGELOG ถัดจาก 193)
+    # ป้ายเวลาของจุดที่มาจาก OpenAQ (อดีตและ anchor) ต้องบวก OPENAQ_DISPLAY_LABEL_SHIFT_H เสมอ
+    # ตอนหาค่า PM2.5 (pm25_by_hour) ยังใช้เวลาดิบ เพราะ OpenAQ เก็บค่าไว้ใต้เวลานั้น
+    # แต่ตอนหาค่าอากาศ (weather_at) ต้องใช้เวลาจริง (ts + label_shift) เพราะ Open-Meteo ไม่มีปัญหาแบบ OpenAQ
+    # ถ้าใช้เวลาดิบ อากาศที่โชว์คู่กันจะเป็นของชั่วโมงก่อนหน้า (เจอตอนตรวจหลังแก้ป้ายเวลา)
     label_shift = pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
     timeline = []
     for k in range(24, 0, -1):
@@ -2275,17 +2329,15 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
             "is_forecast": False, "is_now": False,
         })
 
-    # ถ้า Air4Thai สดกว่า anchor ของ OpenAQ พอที่จะ "ตรงชั่วโมง" กับจุดพยากรณ์ใดจุดหนึ่งพอดี ให้ย้ายตำแหน่ง
-    # "ตอนนี้" ไปที่จุดนั้นแทน (แทนที่ anchor เดิม) เพื่อให้กราฟสะท้อนเวลาจริงจริง ๆ — สำคัญ: ต้อง "ย้าย flag"
-    # ไม่ใช่แค่ "เขียนทับ label" ของจุด anchor เฉย ๆ เพราะทุกจุดในไทม์ไลน์มีเวลาจริงของตัวเองอยู่แล้ว
-    # (ตามปฏิทิน ไม่ใช่ตามรอบ 24 ชม.) การเขียนทับ label ของจุดเดียวเคยทำให้เลขชั่วโมงหาย/ซ้ำ (CHANGELOG 186
-    # ย้อนกลับใน 187) การย้าย flag แทนทำให้ทุกจุดยังมีป้ายเวลาถูกต้องของตัวเองเสมอ ไม่ซ้ำไม่หาย
+    # ถ้า Air4Thai ใหม่กว่า anchor ของ OpenAQ จนตรงกับชั่วโมงของจุดพยากรณ์จุดไหน ให้ย้ายตำแหน่ง "ตอนนี้"
+    # ไปที่จุดนั้น กราฟจะได้ตรงกับเวลาจริง
+    # ต้องย้าย flag ไม่ใช่เขียนทับป้ายเวลาของจุด anchor เพราะทุกจุดมีเวลาของตัวเองอยู่แล้ว
+    # เคยลองเขียนทับป้ายแล้วเลขชั่วโมงหายหรือซ้ำ จึงถอยกลับ
     offset_h = None
     if live_now is not None:
         real_now_hour = live_now["datetime_utc"].floor("h")
-        # เทียบกับ "เวลาจริง" ของ anchor (anchor + label_shift) ไม่ใช่ anchor ดิบ — ถ้า OpenAQ ตรงเวลาจริงเป๊ะ
-        # (เคสปกติที่เจอบ่อยสุด) diff_h จะได้ 0 ซึ่งหลุดช่วง 1..24 ด้านล่างพอดี ตกไปใช้ anchor เป็น "ตอนนี้" เอง
-        # (branch offset_h is None) ถูกต้องตามความหมายใหม่ ไม่ต้องเพิ่ม branch พิเศษ
+        # เทียบกับเวลาจริงของ anchor (anchor + label_shift) ถ้า OpenAQ ตรงเวลาพอดี (เจอบ่อยสุด) diff_h = 0
+        # ซึ่งอยู่นอกช่วง 1..24 ข้างล่าง จึงไปใช้ anchor เป็น "ตอนนี้" เองตาม branch offset_h is None ไม่ต้องเพิ่มเคส
         diff_h = int(round((real_now_hour - (anchor + label_shift)) / pd.Timedelta(hours=1)))
         if 1 <= diff_h <= 24:
             offset_h = diff_h
@@ -2312,17 +2364,16 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
         })
 
     if offset_h is not None:
-        # ชั่วโมงที่อยู่ระหว่าง anchor (ข้อมูลจริงล่าสุดของ OpenAQ) กับ "ตอนนี้" จริง (ถ้า offset_h > 1) ยังไม่มี
-        # ข้อมูลจริงให้ใช้เลย ต้องอาศัยค่าพยากรณ์ h=1..offset_h-1 ของโมเดลไปพลางๆ — ทำเครื่องหมาย is_gap_fill
-        # ไว้ให้ frontend แสดงเป็นสถานะที่ 3 (ไม่ใช่ทั้งอดีตจริง ไม่ใช่ทั้งอนาคตปกติ) ไม่แตะ is_forecast เดิม
-        # เผื่อมีโค้ดอื่นอ้างอิง field นี้อยู่ (CHANGELOG 190)
+        # ชั่วโมงระหว่าง anchor กับ "ตอนนี้" (ถ้า offset_h > 1) ยังไม่มีค่าจริง ใช้ค่าพยากรณ์ h=1..offset_h-1 ไปก่อน
+        # ติด is_gap_fill ไว้ให้หน้าเว็บแสดงเป็นอีกสถานะ ไม่ใช่ทั้งอดีตและอนาคต
+        # ไม่แตะ is_forecast เผื่อมีโค้ดอื่นใช้อยู่
         for gap_i in range(now_idx + 1, now_idx + offset_h):
             timeline[gap_i]["is_gap_fill"] = True
 
         target = timeline[now_idx + offset_h]
         target["is_now"] = True
         target["is_forecast"] = False
-        target["pm25_forecast_was"] = target["pm25"]  # ค่าที่เคยพยากรณ์ไว้ล่วงหน้าสำหรับชั่วโมงนี้ (เก็บไว้เทียบ)
+        target["pm25_forecast_was"] = target["pm25"]  # ค่าที่เคยพยากรณ์ไว้สำหรับชั่วโมงนี้ เก็บไว้เทียบ
         target["pm25"] = round(live_now["pm25"], 1)
         target["pm25_lo"] = None
         target["pm25_hi"] = None
@@ -2331,29 +2382,29 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
 
 
 def build_live_feature_row(province):
-    """ดึงข้อมูลสดล่าสุด (PM2.5/สภาพอากาศ/เพื่อนบ้าน/จุดความร้อน) ของจังหวัดนี้ แล้วสร้าง X_now แถวเดียว —
-    เป็นส่วน "เตรียม feature" ของ get_forecast() เดิม แยกออกมาเป็นฟังก์ชันของตัวเอง เพื่อให้
-    /api/forecast/shap (อธิบายค่าพยากรณ์ชั่วโมงที่ผู้ใช้เลือกด้วย SHAP) เรียกซ้ำได้โดยไม่ต้อง copy โค้ด
-    fetch ข้อมูลสดทั้งชุด — raise DataUnavailableError เหมือนเดิมถ้าไม่มีข้อมูล PM2.5 เลย"""
-    _t = {}  # DEBUG_TIMING: ชื่อขั้นตอน -> วินาทีที่ใช้ (ดูแผนวัดเวลา)
+    """ดึงข้อมูลล่าสุดของจังหวัดนี้ (PM2.5, อากาศ, จังหวัดข้างเคียง, จุดความร้อน) แล้วสร้าง X_now หนึ่งแถว
+
+    แยกออกมาจาก get_forecast() เพื่อให้ /api/forecast/shap เรียกใช้ซ้ำได้โดยไม่ต้องก๊อปโค้ด
+    ถ้าไม่มีข้อมูล PM2.5 เลยจะโยน DataUnavailableError"""
+    _t = {}  # ใช้กับ DEBUG_TIMING: ชื่อขั้นตอน -> วินาที
     province_meta = PROVINCES_BY_SLUG[province]
     series_info = {}
-    # target/weather/fire ไม่ขึ้นกับกันเลย (weather/fire ไม่ต้องรอผลของ target) ยิงพร้อมกันแทนทีละจุด —
-    # weather ใช้ at=None (เวลา "ตอนนี้" แทน reference_time ของ target) เพราะ at มีผลแค่ชั้น fallback
-    # climatology เท่านั้น (ชั้น live fetch หลักไม่ใช้เวลาเลย) ผลต่างที่ยอมรับได้แลกกับการไม่ต้องรอ target ก่อน
+    # target/weather/fire ไม่ได้รอกัน จึงยิงพร้อมกัน
+    # weather ใช้ at=None (เวลาตอนนี้) แทนเวลาของ target เพราะ at มีผลแค่ตอนตกไปใช้ climatology
+    # ต่างกันเล็กน้อยแต่ไม่ต้องรอ target ก่อน
     _t_parallel0 = time.perf_counter()
     _target_future = _IO_EXECUTOR.submit(get_recent_series, province, strict=True, max_age_s=TARGET_CACHE_TTL_S, info=series_info)
     _weather_future = _IO_EXECUTOR.submit(get_current_weather, province_meta, at=None)
     _fire_future = _IO_EXECUTOR.submit(get_fire_hotspots) if USES_FIRE else None
-    # ดึงสภาพอากาศรายชั่วโมง (ใช้แค่กราฟ "พยากรณ์อากาศ" ฝั่ง frontend) ล่วงหน้าตั้งแต่ตรงนี้เลย — ไม่ได้ขึ้นกับ
-    # forecast[] ที่ยังไม่คำนวณเลย (เดิมดึงตอนท้ายสุดใน build_hourly_timeline() ทำให้ต้องรอ 24 horizon เสร็จก่อน)
+    # ดึงอากาศรายชั่วโมง (ใช้แค่กราฟบนหน้าเว็บ) ไว้ตั้งแต่ตรงนี้ เพราะไม่ต้องใช้ผลพยากรณ์
+    # เดิมดึงตอนท้ายใน build_hourly_timeline() เลยต้องรอ 24 horizon เสร็จก่อน
     _hourly_weather_future = _IO_EXECUTOR.submit(get_hourly_weather_cached, province_meta)
 
     df_recent = _target_future.result()
     _t["target"] = time.perf_counter() - _t_parallel0
     if df_recent is None or df_recent.empty:
         raise DataUnavailableError(f"ไม่มีข้อมูล PM2.5 ล่าสุดของ {province} จาก OpenAQ (สถานีอาจขัดข้อง)")
-    df_observed = df_recent  # ข้อมูลจริงล้วน (ก่อนเติมค่า) — ใช้กับ backfill_actuals()/อายุข้อมูลเสมอ ห้ามใช้ df_recent หลัง impute
+    df_observed = df_recent  # ข้อมูลจริงล้วนก่อนเติมค่า ใช้กับ backfill_actuals() และอายุข้อมูลเสมอ ห้ามใช้ df_recent หลังเติมค่า
     imputed_info = None
     _t0 = time.perf_counter()
     if IMPUTATION_CFG is not None:
@@ -2361,9 +2412,9 @@ def build_live_feature_row(province):
     _t["impute"] = time.perf_counter() - _t0
     imputed = imputed_info is not None
 
-    # feature เพื่อนบ้าน + จุดความร้อน — เวลาอ้างอิงเดียวกับที่ใช้คิด lag; คำนวณ/ดึงเฉพาะเมื่อโมเดลที่โหลดใช้ feature นั้นจริง
+    # feature เพื่อนบ้านกับจุดความร้อน ใช้เวลาอ้างอิงเดียวกับ lag และดึงเฉพาะเมื่อโมเดลใช้ feature นั้นจริง
     reference_time = df_recent["datetime_utc"].max()
-    # สภาพอากาศพร้อมทางสำรอง : ค่าที่ดึงไว้ -> สด -> ค่าเก่า <=2 ชม. -> climatology; source != live เก็บไว้ใน data_quality
+    # อากาศพร้อมทางสำรอง: ค่าที่ดึงไว้ -> ดึงสด -> ค่าเก่าไม่เกิน 2 ชม. -> climatology ถ้าไม่ใช่ live จะบอกใน data_quality
     _t0 = time.perf_counter()
     current_weather, weather_info = _weather_future.result()
     _t["weather"] = time.perf_counter() - _t0
@@ -2389,7 +2440,7 @@ def build_live_feature_row(province):
     _t0 = time.perf_counter()
     hourly_weather_by_hour = _hourly_weather_future.result()
     _t["hourly_weather_prefetch"] = time.perf_counter() - _t0
-    # โมเดลใช้เพื่อนบ้านแต่ไม่มีเพื่อนบ้านสดเลย -> ไม่มีค่า neighbor ให้โมเดล ต้องใช้ naive_fallback ทุก horizon (ห้ามส่ง NaN เข้าโมเดล)
+    # โมเดลใช้เพื่อนบ้านแต่ไม่มีเพื่อนบ้านสดเลย ให้ใช้ naive_fallback ทุก horizon (ห้ามส่ง NaN เข้าโมเดล)
     force_naive = USES_NEIGHBOR and neighbor["status"] != "ok"
 
     X_now, latest_time, latest_pm25 = build_feature_row(df_recent, current_weather, province_meta, neighbor, fire_count)
@@ -2410,8 +2461,8 @@ def build_live_feature_row(province):
 
 def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
     _t_req0 = time.perf_counter()
-    # r2/air4thai ไม่ขึ้นกับ build_live_feature_row() เลย (ใช้แค่ province) ยิงพร้อมกันไปตั้งแต่ตอนนี้ ผลจะ
-    # พร้อมใช้ (หรือเกือบพร้อม) ตอนที่โค้ดด้านล่างต้องใช้จริงโดยไม่ต้องรอเพิ่ม
+    # r2 กับ air4thai ใช้แค่ province ไม่ต้องรอ build_live_feature_row() ยิงไปก่อนเลย
+    # พอโค้ดข้างล่างต้องใช้ ผลก็น่าจะเสร็จแล้ว
     _r2_future = _IO_EXECUTOR.submit(fetch_rolling_r2_lookup, province)
     _air4thai_future = _IO_EXECUTOR.submit(get_air4thai_live, province)
     ctx = build_live_feature_row(province)
@@ -2443,7 +2494,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
             fallback_triggered_horizons.append(h)
         else:
             models_by_q = MODELS[h] if model_name == MODEL_LGB else XGB_MODELS[h]
-            # residual forecasting: โมเดลทาย pm25_t+h - pm25_now ต้องบวก latest_pm25 กลับทุกจุด
+            # โมเดลทายส่วนต่าง pm25_t+h - pm25_now จึงต้องบวก latest_pm25 กลับทุกจุด
             pred = round(float(models_by_q[0.5].predict(X_now)[0]) + latest_pm25, 1)
             p05_pred = float(models_by_q[0.05].predict(X_now)[0]) + latest_pm25
             p95_pred = float(models_by_q[0.95].predict(X_now)[0]) + latest_pm25
@@ -2453,9 +2504,8 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
 
         forecast_time_utc = latest_time + pd.Timedelta(hours=h)
         forecast_time_th = forecast_time_utc.tz_convert("Asia/Bangkok")
-        # display_time/display_hour_thai = เวลาที่ "ควรโชว์ผู้ใช้" ตาม convention ของ OpenAQ เอง (ดู
-        # OPENAQ_DISPLAY_LABEL_SHIFT_H ด้านบน) — time/hour_thai เดิมคงไว้เป๊ะไม่แก้ค่า เพราะยังใช้คำนวณภายใน
-        # (เช่น find_best_time()) ที่ต้องสม่ำเสมอกับ latest_time ดิบ
+        # display_time/display_hour_thai คือเวลาที่โชว์ผู้ใช้ (ดู OPENAQ_DISPLAY_LABEL_SHIFT_H)
+        # time/hour_thai คงค่าเดิมไว้ เพราะยังใช้คำนวณภายใน เช่น find_best_time() ที่ต้องตรงกับ latest_time ดิบ
         display_time_th = forecast_time_th + pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
         forecast.append({
             "time": forecast_time_th.strftime("%H:%M"),
@@ -2479,10 +2529,9 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
         if is_horizon_at_risk(pred, risk_group):
             risk_horizons.append(h)
 
-    # เรียก classify_daily_trend() แยกต่างหากจากที่ generate_daily_nlg_explanation() เรียกอยู่แล้ว (คนละจุด คนละ
-    # gating — อันนี้คำนวณทุกครั้งที่เรียก get_forecast() ไม่ใช่แค่วันละครั้งต่อ risk_group) ตั้งใจไม่รีแฟคเตอร์ให้
-    # ใช้ค่าร่วมกัน เพราะเป็น pure function รับ forecast เดียวกัน ผลจึงตรงกันเสมอ ไม่เสี่ยงขัดแย้งกัน — คำนวณตรงนี้
-    # (ไม่ใช่แค่ใน if loggable: ด้านล่าง) เพื่อให้ /api/forecast เองก็มีค่านี้ใช้แสดงผลสดได้ทันทีด้วย
+    # generate_daily_nlg_explanation() ก็เรียก classify_daily_trend() อยู่แล้ว แต่ตรงนี้เรียกทุกครั้งที่ get_forecast()
+    # ส่วนนั้นเรียกวันละครั้ง ไม่ได้รวมให้ใช้ค่าร่วมกัน เพราะเป็น pure function ใส่ forecast เดียวกันได้ผลเหมือนกันอยู่แล้ว
+    # คำนวณนอก if loggable: เพื่อให้ /api/forecast เอาไปแสดงได้ด้วย
     trend_direction, trend_period = classify_daily_trend(forecast)
 
     loggable = not target_stale and not imputed and not input_degraded
@@ -2500,26 +2549,25 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
 
     high_pollution_risk = is_current_at_risk(latest_pm25, risk_group) or len(risk_horizons) > 0
 
-    # ข้อ 2 "ใกล้ถึงช่วงเสี่ยงแล้ว" — forecast ถูกสร้างตามลำดับ h=1..24 ต่อเนื่อง ดัชนี h-1 จึงตรงกับ horizon h เสมอ
+    # ใกล้ถึงช่วงเสี่ยง: forecast เรียง h=1..24 ต่อกัน ดัชนี h-1 จึงตรงกับ horizon h เสมอ
     min_risk_horizon = min(risk_horizons) if risk_horizons else None
     risk_imminent = min_risk_horizon is not None and min_risk_horizon <= IMMINENT_HORIZON_H
     min_risk_horizon_pm25 = forecast[min_risk_horizon - 1]["pm25"] if min_risk_horizon is not None else None
-    # forecast[].display_time คำนวณไว้แล้ว (บวก OPENAQ_DISPLAY_LABEL_SHIFT_H) ใช้ตรงๆ ให้ตรงกับเวลาที่กราฟ
-    # พยากรณ์หลักโชว์เป๊ะ ไม่ต้องคำนวณซ้ำ
+    # ใช้ forecast[].display_time ที่คิดไว้แล้ว เวลาจะได้ตรงกับกราฟหลัก
     min_risk_horizon_display_time = forecast[min_risk_horizon - 1]["display_time"] if min_risk_horizon is not None else None
     risk_alert = risk_alert_for(is_current_at_risk(latest_pm25, risk_group), risk_horizons,
                                 lambda h: forecast[h - 1]["display_time"])
+    transition = latest_level_transition(province)
 
-    # Air4Thai สดกว่า OpenAQ มาก (~28 นาที vs ~2.5 ชม. วัดจริง) — ใช้แสดงผล "ตอนนี้" (การ์ด PM2.5 ตอนนี้ +
-    # จุด "ตอนนี้" บนกราฟพยากรณ์รายชั่วโมง) เท่านั้น latest_pm25 ด้านบน (ฐานพยากรณ์ของโมเดล, บวกเข้ากับ
-    # residual ทุก horizon) ยังคงมาจาก OpenAQ เหมือนเดิมทุกจุด ไม่แตะ เพราะ Air4Thai อาจสเกลไม่ตรงกับที่โมเดล
-    # เทรนมา (ดู docstring get_air4thai_live/fetch_air4thai_live_all)
+    # Air4Thai สดกว่า OpenAQ มาก (~28 นาที เทียบกับ ~2.5 ชม.) ใช้แค่แสดงผลตอนนี้ (การ์ดและจุดตอนนี้บนกราฟ)
+    # latest_pm25 ที่เป็นฐานพยากรณ์ยังมาจาก OpenAQ ทั้งหมด เพราะสเกลของ Air4Thai อาจไม่ตรงกับที่โมเดลเทรน
+    # (ดู get_air4thai_live/fetch_air4thai_live_all)
     _t0 = time.perf_counter()
     live_now = _air4thai_future.result()
     _t["air4thai"] = time.perf_counter() - _t0
     current_pm25 = live_now["pm25"] if live_now is not None else float(latest_pm25)
-    # Air4Thai ไม่มีปัญหา period-label ambiguity แบบ OpenAQ เลยไม่ต้อง shift — fallback ไป latest_time_th
-    # (OpenAQ) เท่านั้นที่ต้องบวก OPENAQ_DISPLAY_LABEL_SHIFT_H ให้ตรง convention เดียวกับจุดอื่นบนหน้า
+    # เวลาของ Air4Thai ไม่ต้องเลื่อน เฉพาะตอนใช้เวลาของ OpenAQ (latest_time_th) แทนเท่านั้น
+    # ที่ต้องบวก OPENAQ_DISPLAY_LABEL_SHIFT_H ให้ตรงกับจุดอื่นบนหน้า
     current_datetime_th = (
         live_now["datetime_utc"].tz_convert("Asia/Bangkok") if live_now is not None
         else latest_time_th + pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
@@ -2557,6 +2605,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
         "min_risk_horizon_pm25": min_risk_horizon_pm25,
         "min_risk_horizon_display_time": min_risk_horizon_display_time,
         "risk_alert": risk_alert,
+        "transition": transition,
         "trend_direction": trend_direction,
         "trend_period": trend_period,
         "fallback_triggered_horizons": fallback_triggered_horizons,
@@ -2646,8 +2695,8 @@ def scheduled_forecast_job():
             try:
                 dispatch_push_for_province(p["province_en"])
             except Exception as push_err:
-                # push dispatch ต้องไม่ทำให้รอบ dq-summary ของจังหวัดนี้นับเป็น "failed" ไปด้วย — แยก
-                # try/except ของตัวเองเพื่อกัน subscription/push ที่พังไม่ให้กระทบการ log/backfill หลัก
+                # push พังต้องไม่ทำให้จังหวัดนี้ถูกนับว่า failed ในสรุปรอบ
+                # แยก try/except ไว้ ไม่ให้ไปกระทบการ log และ backfill
                 print(f"[push] dispatch ล้มเหลว ({p['province_en']}): {push_err}")
             if dq.get("series_source") == "stale_cache" or dq.get("weather_source") == "climatology":
                 summary["input_fallback"] += 1
@@ -2685,9 +2734,10 @@ def compare_html_redirect():
 
 @app.route("/dev-cert.pem")
 def dev_cert_download():
-    """ดาวน์โหลด public cert (dev_cert.pem จาก scripts/tools/generate_dev_cert.py) เพื่อติดตั้งเป็น trusted บนมือถือ
-    ตอนทดสอบ HTTPS — เสิร์ฟแค่ cert สาธารณะ (ไม่ใช่ private key) ไม่มีความลับ แต่กันไว้เฉพาะ DEBUG เพราะเป็น
-    ไฟล์สำหรับ dev เท่านั้น ไม่ควรมีใน production จริง"""
+    """ให้มือถือโหลด dev_cert.pem ไปติดตั้งเป็น cert ที่เชื่อถือ ตอนทดสอบผ่าน HTTPS
+
+    ไฟล์นี้สร้างจาก scripts/tools/generate_dev_cert.py และเป็นแค่ cert สาธารณะ ไม่มี private key
+    แต่ก็เปิดให้โหลดเฉพาะตอน DEBUG เพราะเป็นของสำหรับ dev"""
     if not DEBUG:
         return jsonify({"error": "not available"}), 404
     cert_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_cert.pem")
@@ -2846,8 +2896,9 @@ def api_auth_change_password():
 
 
 def resolve_risk_group_from_session():
-    """ไม่บังคับ login — ผู้ใช้ที่ไม่ login (guest) ได้ risk_group = "ทั่วไป" เสมอ ใช้ร่วมกันทั้ง
-    /api/forecast และ /api/notifications"""
+    """หากลุ่มเสี่ยงของผู้ใช้จาก session ใช้ทั้ง /api/forecast และ /api/notifications
+
+    ไม่บังคับ login ถ้าเป็น guest จะได้กลุ่ม "ทั่วไป" เสมอ"""
     risk_group = "ทั่วไป"
     user_id = session.get("user_id")
     if user_id is not None:
@@ -2858,8 +2909,10 @@ def resolve_risk_group_from_session():
 
 
 def resolve_province_from_request():
-    """province query param — default khonkaen ถ้าไม่ส่งมา แต่ raise ValueError ถ้าส่งมาไม่ตรง
-    registry (route คืน 400) ไม่ silent fallback เพราะจะกลบบั๊ก typo ฝั่ง frontend"""
+    """อ่านจังหวัดจาก query param province ถ้าไม่ส่งมาใช้ khonkaen
+
+    ถ้าส่งมาแต่ไม่มีในทะเบียนจะโยน ValueError (route ตอบ 400) ไม่แอบใช้ค่า default แทน
+    เพราะจะทำให้ไม่เห็นบั๊กพิมพ์ชื่อผิดฝั่งหน้าเว็บ"""
     province = request.args.get("province", DEFAULT_PROVINCE)
     if province not in PROVINCES_BY_SLUG:
         raise ValueError(f"ไม่รู้จักจังหวัด: {province}")
@@ -2958,15 +3011,16 @@ def api_forecast():
         return jsonify({"error": str(e)}), 500
 
 
-SHAP_API_TOP_N = 5  # พอให้มีโอกาสเห็นทั้งปัจจัยดันขึ้น/ลดลงพร้อมกัน (ใช้กับการ์ดสรุปแยก 2 ฝั่งฝั่ง frontend)
+SHAP_API_TOP_N = 5  # 5 อันพอให้เห็นทั้งปัจจัยที่ดันขึ้นและกดลง (การ์ดหน้าเว็บแบ่ง 2 ฝั่ง)
 
 
 @app.route("/api/forecast/shap", methods=["GET"])
 def api_forecast_shap():
-    """อธิบายค่าพยากรณ์ของ "ชั่วโมงเดียว" ที่ผู้ใช้เลือกบน Dashboard ด้วย SHAP (ตอบคอมเมนต์กรรมการ:
-    Actual vs Predicted ต้องมีอิทธิพลจาก SHAP กำกับ ไม่ใช่แค่ค่าพยากรณ์เฉยๆ) — ตั้งใจแยกจาก /api/forecast
-    เพราะ SHAP มีต้นทุนคำนวณสูง (ดู REP_HORIZON_FOR_SHAP ด้านบน: daily NLG เองก็อธิบายแค่ 1 horizon
-    ตัวแทน ไม่ใช่ทั้ง 24 ชม.) คำนวณเฉพาะ horizon ที่ผู้ใช้แตะดูจริงเท่านั้น ไม่รวมอยู่ใน /api/forecast"""
+    """อธิบายค่าพยากรณ์ของชั่วโมงที่ผู้ใช้กดเลือกบน Dashboard ด้วย SHAP
+
+    ทำตามคอมเมนต์กรรมการที่อยากให้กราฟ Actual vs Predicted บอกได้ว่าปัจจัยไหนมีผล
+    แยกออกจาก /api/forecast เพราะ SHAP คำนวณหนัก จึงคำนวณเฉพาะชั่วโมงที่ผู้ใช้กดดูจริง
+    (daily NLG เองก็ใช้แค่ชั่วโมงเดียวเป็นตัวแทน ดู REP_HORIZON_FOR_SHAP)"""
     try:
         province = resolve_province_from_request()
         horizon = request.args.get("horizon", type=int)
@@ -3002,8 +3056,8 @@ def api_forecast_shap():
 def api_current_pm25():
     try:
         province = resolve_province_from_request()
-        # Air4Thai สดกว่า OpenAQ มาก (~28 นาที vs ~2.5 ชม. วัดจริง) ใช้ก่อนถ้ามี — ล้มเหลว/ไม่มีจังหวัดนี้
-        # ค่อย fallback ไป OpenAQ เดิมด้านล่าง (พฤติกรรมเดิมเป๊ะ ไม่กระทบ error path/503 เดิม)
+        # ใช้ Air4Thai ก่อนเพราะสดกว่า (~28 นาที เทียบกับ ~2.5 ชม.) ถ้าไม่ได้หรือไม่มีจังหวัดนี้
+        # ค่อยใช้ OpenAQ ข้างล่างแบบเดิม (error และ 503 เหมือนเดิม)
         live = get_air4thai_live(province)
         if live is not None:
             return jsonify({
@@ -3032,19 +3086,20 @@ def api_current_pm25():
 
 NOTIF_SCAN_WINDOW = 500
 
-# ข้อ 1 "ระดับเปลี่ยนสถานะ" — กันไม่ให้ค่าที่แกว่งไปมาระหว่าง 2 ระดับติดกันพอดี (เช่นเด้งข้ามเพดานทุกชั่วโมง)
-# ยิงแจ้งเตือนซ้ำทุกครั้ง — scheduler รันทุก 1 ชม. จึงนับ "แถว" แทน "ชั่วโมง" ได้ตรงๆ
+# ระดับเปลี่ยน: กันไม่ให้ค่าที่แกว่งข้ามเส้นระหว่าง 2 ระดับไปมาทุกชั่วโมงเตือนซ้ำ
+# scheduler รันชั่วโมงละครั้ง นับเป็นแถวจึงเท่ากับนับชั่วโมง
 LEVEL_TRANSITION_DEBOUNCE_ROWS = 3
 
 
 def _recent_levels(snapshots, start_idx, count):
-    """ระดับ PM2.5 (ชื่อสถานะ) ของ snapshots[start_idx : start_idx+count] — ใช้เช็ค debounce"""
+    """ชื่อระดับ PM2.5 ของ snapshots[start_idx : start_idx+count] ใช้เช็ค debounce"""
     return {pm25_status(snapshots[j][1]) for j in range(start_idx, min(start_idx + count, len(snapshots)))}
 
 
 def _level_transition_for(snapshots, idx):
-    """transition ของ snapshots[idx] เทียบกับแถวก่อนหน้า (idx+1 เพราะ snapshots เรียง DESC) พร้อม debounce —
-    คืน None ถ้าไม่มีแถวก่อนหน้า, ไม่มีการเปลี่ยนระดับ, หรือเปลี่ยนไปหาระดับที่เพิ่งเจอเมื่อไม่กี่แถวที่แล้ว"""
+    """ระดับของ snapshots[idx] เปลี่ยนจากแถวก่อนหน้าไหม (แถวก่อนหน้าคือ idx+1 เพราะเรียงจากใหม่ไปเก่า)
+
+    คืน None ถ้าไม่มีแถวก่อนหน้า ระดับไม่เปลี่ยน หรือเปลี่ยนกลับไปเป็นระดับที่เพิ่งเจอเมื่อไม่กี่แถวก่อน (debounce)"""
     if idx + 1 >= len(snapshots):
         return None
     transition = level_transition(snapshots[idx][1], snapshots[idx + 1][1])
@@ -3056,9 +3111,58 @@ def _level_transition_for(snapshots, idx):
     return transition
 
 
+# กระดิ่งแสดง "ระดับเปลี่ยน" ในส่วนตอนนี้นานสุดกี่ชั่วโมง นับจากเวลาของข้อมูล
+# เดิมค้างจนกว่าจะมีแถวใหม่ ถ้าสถานีเงียบนาน เรื่องเมื่อวานจะขึ้นเป็นตอนนี้
+# OpenAQ ช้า ~1-2 ชม. อยู่แล้ว ผู้ใช้จึงเห็นจริงราว 1-2 ชม. ผู้ใช้เลือก 3 ชม.
+# ใช้กับกระดิ่งอย่างเดียว ประวัติ (/api/notifications) และ Web Push ไม่ใช้ค่านี้
+TRANSITION_DISPLAY_MAX_AGE_H = 3
+
+
+def _current_transition_for_display(snapshots, now_utc=None):
+    """การเปลี่ยนระดับของแถวล่าสุด สำหรับแสดงในส่วน "ตอนนี้" ของกระดิ่ง
+
+    คืน None ถ้าไม่เปลี่ยน หรือเก่ากว่า TRANSITION_DISPLAY_MAX_AGE_H ชม. (แต่ยังดูได้ในประวัติ)
+    now_utc ไว้ให้เทสกำหนดเวลาเอง"""
+    if not snapshots:
+        return None
+    if now_utc is None:
+        now_utc = pd.Timestamp.now(tz="UTC")
+    age_h = (now_utc - pd.Timestamp(snapshots[0][0])).total_seconds() / 3600
+    if age_h > TRANSITION_DISPLAY_MAX_AGE_H:
+        return None
+    return _level_transition_for(snapshots, 0)
+
+
+def latest_level_transition(province, now_utc=None):
+    """การเปลี่ยนระดับรอบล่าสุดของจังหวัดนี้จาก notification_log
+    ใช้กฎ debounce เดียวกับ /api/notifications/status และ Web Push
+
+    ส่งไปกับ /api/forecast ให้กระดิ่งของ guest แสดงได้เหมือนคนที่ล็อกอิน
+    แสดงเฉพาะที่ไม่เก่ากว่า TRANSITION_DISPLAY_MAX_AGE_H ชม.
+    คืน None ถ้าไม่เปลี่ยน เก่าเกิน หรือ query พัง ต้องไม่ทำให้ /api/forecast ล้ม"""
+    try:
+        conn = get_db_connection()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT recorded_at_utc, latest_pm25 FROM notification_log "
+                "WHERE province = %s ORDER BY recorded_at_utc DESC LIMIT %s",
+                (province, 1 + LEVEL_TRANSITION_DEBOUNCE_ROWS),
+            )
+            snapshots = cur.fetchall()
+            cur.close()
+        finally:
+            conn.close()
+        return _current_transition_for_display(snapshots, now_utc=now_utc)
+    except Exception as e:
+        print(f"[forecast] อ่าน transition ไม่สำเร็จ ({type(e).__name__})")
+        return None
+
+
 def _station_silence_for(recorded_at_utc, now_utc=None):
-    """ข้อ 4 'สถานีเงียบนานผิดปกติ' — คืน (stale_hours, data_stale) เทียบ TARGET_STALE_HOURS เดิม
-    now_utc รับ override ได้ (สำหรับเทส) ปกติใช้เวลาจริง ณ ตอนเรียก"""
+    """เช็คว่าสถานีเงียบนานผิดปกติไหม คืน (stale_hours, data_stale) โดยเทียบกับ TARGET_STALE_HOURS
+
+    now_utc ไว้ให้เทสกำหนดเวลาเอง ปกติใช้เวลาตอนเรียก"""
     if now_utc is None:
         now_utc = pd.Timestamp.now(tz="UTC")
     stale_hours = (now_utc - pd.Timestamp(recorded_at_utc)).total_seconds() / 3600
@@ -3066,24 +3170,29 @@ def _station_silence_for(recorded_at_utc, now_utc=None):
 
 
 def _horizon_display_time(recorded_at_utc, horizon):
-    """เวลาที่ควรโชว์ผู้ใช้สำหรับ horizon นี้ นับจาก recorded_at_utc (= latest_time ตอน log_notification_snapshot
-    เขียนแถวนี้) บวก OPENAQ_DISPLAY_LABEL_SHIFT_H เหมือนที่ forecast[].display_time ใน get_forecast() ใช้ —
-    ให้ตรงกับเวลาที่กราฟพยากรณ์หลักโชว์เป๊ะ ไม่ใช่คนละ convention กัน"""
+    """เวลาที่จะโชว์ผู้ใช้สำหรับ horizon นี้
+
+    นับจาก recorded_at_utc แล้วบวก OPENAQ_DISPLAY_LABEL_SHIFT_H วิธีเดียวกับ forecast[].display_time
+    ใน get_forecast() เวลาจะได้ตรงกับกราฟหลัก"""
     t = pd.Timestamp(recorded_at_utc) + pd.Timedelta(hours=horizon + OPENAQ_DISPLAY_LABEL_SHIFT_H)
     return t.tz_convert("Asia/Bangkok").strftime("%H:%M")
 
 
 def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
-    """คำเตือนฝุ่นสูงแบบรวมเป็นก้อนเดียว (CHANGELOG 272) — แทนแบนเนอร์ 2 อันเดิม ("ฝุ่นจะเกินเกณฑ์ HH:MM" +
-    "ช่วงนี้ฝุ่นอยู่ในระดับสูง") ที่ซ้ำกันและไม่บอกว่าเกินสำหรับใคร/ถึงเมื่อไหร่ ใช้ร่วมกันทั้ง /api/forecast,
-    /api/notifications/status และ Web Push ให้ข้อความตรงกันทุกที่
-    display_time_for(h) -> "HH:MM" ของ horizon h (แต่ละ endpoint คำนวณเวลาต่างวิธีกัน จึงรับเป็นฟังก์ชัน)
-    คืน None ถ้าไม่เสี่ยงทั้งตอนนี้และใน 24 ชม. ไม่งั้น dict:
-      now: เกินระดับปลอดภัยของกลุ่มอยู่แล้วตอนนี้
-      start_horizon/start_display_time: ชั่วโมงแรกที่จะเกิน (None ถ้า now)
-      until_horizon/until_display_time: ชั่วโมงสุดท้ายของช่วงที่เกิน "ติดกัน" นับจากตอนเริ่ม (None ถ้าเกินแค่
-        ตอนนี้แต่ชั่วโมงหน้าไม่เกินแล้ว)
-      through_window_end: ช่วงที่เกินยาวถึง horizon 24 (= "ตลอด 24 ชม. ข้างหน้า")"""
+    """สร้างคำเตือนฝุ่นสูงก้อนเดียว ใช้ร่วมกันทั้ง /api/forecast, /api/notifications/status และ Web Push
+    ข้อความจะได้ตรงกันทุกที่
+
+    เดิมมีแบนเนอร์ 2 อัน คือ "ฝุ่นจะเกินเกณฑ์ HH:MM" กับ "ช่วงนี้ฝุ่นอยู่ในระดับสูง" ซึ่งซ้ำกัน
+    และไม่บอกว่าเกินสำหรับใครหรือถึงเมื่อไหร่
+
+    display_time_for(h) คืนเวลา "HH:MM" ของ horizon h รับเป็นฟังก์ชันเพราะแต่ละ endpoint คิดเวลาไม่เหมือนกัน
+
+    คืน None ถ้าไม่เสี่ยงทั้งตอนนี้และใน 24 ชม. ข้างหน้า ถ้าเสี่ยงคืน dict:
+      now: ตอนนี้เกินระดับปลอดภัยของกลุ่มแล้ว
+      start_horizon / start_display_time: ชั่วโมงแรกที่จะเกิน (None ถ้าเกินอยู่แล้วตอนนี้)
+      until_horizon / until_display_time: ชั่วโมงสุดท้ายที่ยังเกินต่อเนื่องจากตอนเริ่ม
+        (None ถ้าเกินแค่ตอนนี้ แล้วชั่วโมงหน้าไม่เกินแล้ว)
+      through_window_end: เกินยาวไปถึงชั่วโมงที่ 24 (แสดงเป็น ตลอด 24 ชม. ข้างหน้า)"""
     hs = set(risk_horizons)
     if not current_at_risk and not hs:
         return None
@@ -3103,14 +3212,16 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
     }
 
 
-# คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นข้อความเตือน ("{who} ควรระวังฝุ่นตอนนี้") — ฝั่ง frontend มีตารางเดียวกันใน
-# notifications.js; กลุ่มทั่วไปใช้ "ทุกคน" (ผู้ใช้เลือกถ้อยคำ 2026-11-24, CHANGELOG 273)
+# คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นข้อความเตือน ("{who} ควรระวังฝุ่นตอนนี้") หน้าเว็บมีตารางเดียวกันใน notifications.js
+# กลุ่มทั่วไปใช้คำว่า "ทุกคน" (ผู้ใช้เลือก 2026-11-24)
 _RISK_WHO_TH = {"ทั่วไป": "ทุกคน", "เด็ก-ผู้สูงอายุ": "เด็กและผู้สูงอายุ", "มีโรคประจำตัว": "ผู้มีโรคประจำตัว"}
 
 
 def risk_alert_text_th(alert, risk_group):
-    """(หัวข้อ, บรรทัดรอง) ภาษาไทยของ risk_alert — ใช้กับ Web Push; ต้องตรงกับ buildRiskAlert() ใน
-    frontend/src/notifications.js (duplicate ด้วยมือ ไม่มี module ร่วมระหว่าง JS/Python)"""
+    """หัวข้อกับบรรทัดรองภาษาไทยของ risk_alert ใช้กับ Web Push
+
+    ต้องตรงกับ buildRiskAlert() ใน frontend/src/notifications.js ซึ่งเขียนซ้ำไว้ด้วยมือ
+    เพราะ JS กับ Python ใช้โค้ดร่วมกันไม่ได้ แก้ที่หนึ่งต้องแก้อีกที่ด้วย"""
     who = _RISK_WHO_TH.get(risk_group, _RISK_WHO_TH["ทั่วไป"])
     if alert["now"]:
         title = f"{who} ควรระวังฝุ่นตอนนี้"
@@ -3126,9 +3237,10 @@ def risk_alert_text_th(alert, risk_group):
 
 
 def _imminent_risk_for(horizon_rows, risk_group, recorded_at_utc):
-    """ข้อ 2 'ใกล้ถึงช่วงเสี่ยงแล้ว' — คืน (risk_horizons, fallback_horizons, risk_imminent,
-    min_risk_horizon, min_risk_horizon_pm25, min_risk_horizon_display_time) จาก horizon_rows ที่ query มาแล้ว
-    (ไม่ query ซ้ำ)"""
+    """เช็คว่าใกล้ถึงช่วงเสี่ยงหรือยัง จาก horizon_rows ที่ query มาแล้ว (ไม่ query ใหม่)
+
+    คืน (risk_horizons, fallback_horizons, risk_imminent, min_risk_horizon,
+    min_risk_horizon_pm25, min_risk_horizon_display_time)"""
     risk_horizons = sorted(h for h, pred, model_used in horizon_rows if is_horizon_at_risk(pred, risk_group))
     fallback_horizons = sorted(h for h, _, model_used in horizon_rows if model_used == MODEL_NAIVE)
     pm25_by_horizon = {h: pred for h, pred, _ in horizon_rows}
@@ -3143,25 +3255,36 @@ def _imminent_risk_for(horizon_rows, risk_group, recorded_at_utc):
 
 
 # ===== Web Push notifications =====
-# ส่ง push ผ่าน VAPID มาตรฐาน Web Push — subscription เก็บใน push_subscriptions (endpoint คือ identity ตาม
-# Web Push spec) payload ที่ส่งไปเป็น JSON {title, body, tag, url} รับที่ frontend/src/sw.js push handler
+# ส่งผ่าน VAPID ตามมาตรฐาน Web Push เก็บ subscription ใน push_subscriptions (ใช้ endpoint ระบุเครื่อง)
+# payload เป็น JSON {title, body, tag, url} ไปรับที่ push handler ใน frontend/src/sw.js
 
-def send_push(endpoint, p256dh, auth, title, body, tag, url="/notifications"):
-    """ส่ง push 1 ครั้ง คืน True ถ้าสำเร็จ — ถ้า subscription หมดอายุ (404/410) ลบแถวทิ้งแล้วคืน False เงียบๆ
-    ไม่ throw ออกไปให้ caller ต้อง try/except เอง (ผู้โทรเป็น scheduler loop วนหลาย subscription ต่อรอบ)"""
+def send_push(endpoint, p256dh, auth, title, body, tag, url="/notifications", info=None):
+    """ส่ง push หนึ่งครั้ง คืน True ถ้าสำเร็จ
+
+    ถ้า subscription หมดอายุ (404/410) จะลบแถวนั้นทิ้งแล้วคืน False ไม่โยน error ออกไป
+    เพราะคนเรียกคือ scheduler ที่วนส่งหลายเครื่องต่อรอบ เครื่องเดียวพังไม่ควรทำให้ทั้งรอบพัง
+
+    info: ถ้าส่ง dict มา จะเติม status_code กับ error_type ให้เอาไปลง push_log
+    เก็บแค่ status code กับชื่อ exception ไม่เก็บข้อความ error เต็มๆ เพราะอาจมี URL ของ endpoint ติดมา"""
+    if info is None:
+        info = {}
+    info.setdefault("status_code", None)
+    info.setdefault("error_type", None)
     try:
         webpush(
             subscription_info={"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
             data=json.dumps({"title": title, "body": body, "tag": tag, "url": url}),
             vapid_private_key=VAPID_PRIVATE_KEY_PATH,
             vapid_claims={"sub": VAPID_CLAIMS_SUB},
-            # ttl=0 (default ของ pywebpush) ชนกับ WNS (endpoint notify.windows.com — Chrome/Edge บน
-            # Windows desktop ใช้): WNS ตอบ 400 "Ttl value conflicts with X-WNS-Cache-Policy." เสมอถ้า
-            # ttl=0 — endpoint อื่น (FCM/APNs) รับ ttl=0 ได้ปกติ แต่ตั้งเป็นค่าบวกไว้เลยให้ใช้ได้ทุก endpoint
+            # ttl=0 ซึ่งเป็นค่าเริ่มต้นของ pywebpush ใช้กับ WNS ไม่ได้ (notify.windows.com ที่ Chrome/Edge บน Windows ใช้)
+            # WNS จะตอบ 400 "Ttl value conflicts with X-WNS-Cache-Policy." ทุกครั้ง FCM/APNs รับ 0 ได้
+            # แต่ตั้งเป็นค่าบวกไว้เลยจะได้ใช้ได้ทุกที่
             ttl=60,
         )
         return True
     except WebPushException as e:
+        info["error_type"] = type(e).__name__
+        info["status_code"] = e.response.status_code if e.response is not None else None
         if e.response is not None and e.response.status_code in (404, 410):
             conn = get_db_connection()
             cur = conn.cursor()
@@ -3172,18 +3295,72 @@ def send_push(endpoint, p256dh, auth, title, body, tag, url="/notifications"):
         else:
             print(f"[push] ส่งไม่สำเร็จ ({endpoint[:40]}...): {e}")
         return False
+    except Exception as e:
+        # error อื่นที่ไม่ใช่ WebPushException เช่นเน็ตหลุดหรือ timeout ใน pywebpush เดิมหลุดออกไปข้างนอก
+        # ทำให้เครื่องที่เหลือของจังหวัดนั้นไม่ได้ส่งทั้งรอบ ตอนนี้คืน False แล้วลองใหม่รอบหน้า
+        info["error_type"] = type(e).__name__
+        print(f"[push] ส่งไม่สำเร็จ ({type(e).__name__})")
+        return False
 
 
+def push_click_url(province):
+    """ลิงก์ที่เปิดเมื่อกด push แนบจังหวัดของ push ไปด้วย
+
+    เดิมเปิด /notifications เฉยๆ หน้านั้นเลยแสดงจังหวัดหลักหรือจังหวัดที่ดูค้างไว้
+    บางทีไม่ตรงกับ push เช่น push ของอุดรฯ แต่เปิดมาเจอขอนแก่น"""
+    return f"/notifications?province={quote(province, safe='')}"
+
+
+def _insert_push_log(row):
+    """INSERT หนึ่งแถวลง push_log แยกออกมาจาก log_push() เพื่อให้เทสจำลองว่า log พังได้"""
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """INSERT INTO push_log
+               (sent_at_utc, source, province, subscription_id, user_id, risk_group, condition, dedup_value,
+                title, body, recorded_at_utc, success, status_code, error_type)
+               VALUES (%(sent_at_utc)s, %(source)s, %(province)s, %(subscription_id)s, %(user_id)s, %(risk_group)s,
+                       %(condition)s, %(dedup_value)s, %(title)s, %(body)s, %(recorded_at_utc)s, %(success)s,
+                       %(status_code)s, %(error_type)s)""",
+            row,
+        )
+        conn.commit()
+        cur.close()
+    finally:
+        conn.close()
+
+
+def log_push(source, province, condition, title, body, success, subscription_id=None, user_id=None,
+             risk_group=None, dedup_value=None, recorded_at_utc=None, status_code=None, error_type=None):
+    """บันทึกการส่ง push หนึ่งครั้งลง push_log
+
+    เปิด connection ใหม่ของตัวเองทุกครั้ง ถ้าใช้ connection เดียวกับ dispatch_push_for_province()
+    แล้ว INSERT พัง Postgres จะยกเลิกทั้ง transaction ทำให้ UPDATE dedup_state ที่ตามมาพังไปด้วย
+    ห่อ try/except ไว้ทั้งหมด log ไม่สำเร็จต้องไม่ทำให้การส่ง push หรือรอบ scheduler ล้ม"""
+    try:
+        _insert_push_log({
+            "sent_at_utc": pd.Timestamp.now(tz="UTC").isoformat(),
+            "source": source, "province": province, "subscription_id": subscription_id, "user_id": user_id,
+            "risk_group": risk_group, "condition": condition, "dedup_value": dedup_value,
+            "title": title, "body": body,
+            "recorded_at_utc": str(recorded_at_utc) if recorded_at_utc is not None else None,
+            "success": bool(success), "status_code": status_code, "error_type": error_type,
+        })
+    except Exception as e:
+        print(f"[push] บันทึก push_log ไม่สำเร็จ ({type(e).__name__})")
 
 
 def _push_payload_for(condition, risk_group, transition, min_risk_horizon, min_risk_horizon_pm25,
                        min_risk_horizon_display_time, latest_pm25, trend_period, stale_hours, risk_alert=None):
-    """title/body ของ push ต่อเงื่อนไข — เลียนข้อความจาก frontend/src/notifications.js builder เป๊ะ
-    (duplicate เป็น Python ด้วยมือเพราะไม่มี module ร่วมระหว่าง JS/Python ในโปรเจกต์นี้)"""
+    """title กับ body ของ push ตามเงื่อนไข
+
+    ข้อความต้องเหมือนใน frontend/src/notifications.js ทุกตัวอักษร เขียนซ้ำเป็น Python ด้วยมือ
+    เพราะ JS กับ Python ใช้โค้ดร่วมกันไม่ได้"""
     if condition == "threshold":
-        # ข้อความเดียวกับแบนเนอร์หน้าแรก/กระดิ่ง (risk_alert_text_th, CHANGELOG 272) — ไม่มีบรรทัดหมายเหตุ
-        # "ค่าพยากรณ์อาจต่ำกว่าความจริง" เพราะพื้นที่ใน push จำกัด (หมายเหตุนั้นอยู่ในแอป)
-        if risk_alert is None:  # ผู้เรียกเก่าที่ไม่ส่ง risk_alert มา (เช่นสคริปต์ทดสอบ) — ข้อความทั่วไป
+        # ข้อความเดียวกับแบนเนอร์หน้าแรกและกระดิ่ง (risk_alert_text_th)
+        # ไม่มีหมายเหตุ "ค่าพยากรณ์อาจต่ำกว่าความจริง" เพราะ push มีที่จำกัด หมายเหตุนั้นอยู่ในแอป
+        if risk_alert is None:  # ผู้เรียกแบบเก่าที่ไม่ได้ส่ง risk_alert มา (เช่นสคริปต์ทดสอบ) ใช้ข้อความทั่วไป
             who = _RISK_WHO_TH.get(risk_group, _RISK_WHO_TH["ทั่วไป"])
             return "แจ้งเตือนคุณภาพอากาศ", f"{who} ควรระวังฝุ่น"
         title, sub = risk_alert_text_th(risk_alert, risk_group)
@@ -3209,26 +3386,39 @@ def _push_payload_for(condition, risk_group, transition, min_risk_horizon, min_r
 
 
 def _push_imminent_value(current_at_risk, risk_imminent):
-    """ค่า dedup ของ push "ใกล้ถึงช่วงเสี่ยงแล้ว" (CHANGELOG 275)
-    - ใช้ sentinel "active" ไม่ใช่เลข horizon: เดิม 'อีก 2 ชม.' -> 'อีก 1 ชม.' นับเป็นค่าใหม่ จึง push ซ้ำ 2 ครั้ง
-      ต่อช่วงฝุ่นสูงเดียวกัน ตอนนี้ส่งครั้งเดียว แล้วเคลียร์เมื่อพยากรณ์ไม่มีช่วงเสี่ยงใน 2 ชม. แล้ว
-    - ไม่ส่งถ้าฝุ่นเกินอยู่แล้วตอนนี้: push "threshold" ("ควรระวังฝุ่นตอนนี้") ครอบคลุมแล้ว การส่ง
-      "ตั้งแต่ … (อีก 1 ชม.)" ตามมาในรอบเดียวกันซ้ำและขัดกัน"""
+    """ค่า dedup ของ push "ใกล้ถึงช่วงเสี่ยงแล้ว"
+
+    - ใช้ค่าคงที่ "active" แทนเลข horizon เดิมใช้เลข พอ 'อีก 2 ชม.' กลายเป็น 'อีก 1 ชม.' ก็นับเป็นค่าใหม่
+      แล้วส่งซ้ำ ตอนนี้ส่งครั้งเดียวต่อช่วง และล้างค่าเมื่อพยากรณ์ไม่มีช่วงเสี่ยงใน 2 ชม. แล้ว
+    - ถ้าตอนนี้ฝุ่นเกินอยู่แล้วจะไม่ส่ง เพราะ push "ควรระวังฝุ่นตอนนี้" บอกไปแล้ว
+      ส่ง "ตั้งแต่ … (อีก 1 ชม.)" ตามมาอีกจะซ้ำและขัดกันเอง"""
     return "active" if (risk_imminent and not current_at_risk) else None
 
 
+def _imminent_redundant(prev_threshold_state, threshold_value):
+    """True ถ้ารอบนี้กำลังจะส่ง push "threshold" เป็นครั้งแรกของช่วงเสี่ยงนี้
+
+    กรณีนี้ไม่ต้องส่ง "ใกล้ถึงช่วงเสี่ยงแล้ว" ในรอบเดียวกัน เพราะข้อความ threshold บอก
+    "ตั้งแต่ HH:MM (อีก N ชม.)" อยู่แล้ว imminent มีประโยชน์ตอนที่เตือนล่วงหน้าไปนานแล้ว
+    และใกล้ถึงเวลาจริง"""
+    return threshold_value is not None and prev_threshold_state != threshold_value
+
+
 def dispatch_push_for_province(province, now_utc=None):
-    """เรียกจาก scheduled_forecast_job() ทุกจังหวัดทุกชั่วโมง (ไม่ใช่จาก get_forecast()/live request — ดู
-    เหตุผลในแผน) self-contained อ่าน notification_log/prediction_log ตรงๆ (query เดียวกับ
-    api_notifications_status()) ไม่ต้องแก้ signature ของ get_forecast() เลย
+    """ตัดสินว่าจะส่ง push อะไรให้แต่ละเครื่องที่สมัครจังหวัดนี้ไว้ แล้วส่ง
 
-    now_utc: รับ override ได้ (ส่งต่อให้ _station_silence_for()) สำหรับเทสเท่านั้น ปกติใช้เวลาจริง ณ ตอนเรียก
+    scheduled_forecast_job() เรียกทุกชั่วโมงทุกจังหวัด ไม่ได้เรียกจาก get_forecast() ตอนมีคนเปิดหน้าเว็บ
+    อ่าน notification_log กับ prediction_log เอง (query เดียวกับ api_notifications_status())
+    จึงไม่ต้องแก้ signature ของ get_forecast()
 
-    Dedup: threshold/silence ใช้ sentinel คงที่ "active" (ไม่ใช่ค่าที่แกว่งได้ เช่น pm25/stale_hours ดิบ)
-    เพราะเงื่อนไขพวกนี้ "ค้าง" ได้หลายชั่วโมงติดกัน ถ้าใช้ค่าดิบจะ push ซ้ำทุกชั่วโมงที่ค่าขยับนิดเดียว —
-    transition เคลียร์ตัวเองเป็น None อัตโนมัติอยู่แล้วหลังผ่านไป 1 ชม. (ดู _level_transition_for) ส่วน
-    imminent ใช้ "active" เช่นกัน (CHANGELOG 275 — ดู _push_imminent_value) ส่วน trend ใช้ค่าจริง (period)
-    ได้เพราะเปลี่ยนแค่ไม่กี่ครั้งต่อวัน ไม่ใช่ทุกชั่วโมง"""
+    now_utc: ไว้ให้เทสกำหนดเวลาเอง (ส่งต่อให้ _station_silence_for()) ปกติใช้เวลาตอนเรียก
+
+    การกันส่งซ้ำ (dedup):
+    - threshold กับ silence เก็บค่าคงที่ "active" ไม่เก็บค่าดิบอย่าง pm25 หรือ stale_hours
+      เพราะสองเงื่อนไขนี้ค้างได้หลายชั่วโมง ถ้าเก็บค่าดิบ ค่าขยับนิดเดียวก็จะส่งซ้ำทุกชั่วโมง
+    - transition กลับเป็น None เองหลังผ่านไป 1 ชม. (ดู _level_transition_for)
+    - imminent ใช้ "active" เหมือนกัน (ดู _push_imminent_value)
+    - trend เก็บชื่อช่วงเวลาจริงได้ เพราะวันหนึ่งเปลี่ยนแค่ไม่กี่ครั้ง"""
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
@@ -3285,25 +3475,39 @@ def dispatch_push_for_province(province, now_utc=None):
             "transition": transition_value,
             "imminent": imminent_value,
             "trend": trend_value,
-            # "silence" (สถานีเงียบ > TARGET_STALE_HOURS) ไม่ส่ง push แล้ว — เตือนแค่ในแอป (CHANGELOG 277)
+            # "silence" (สถานีเงียบเกิน TARGET_STALE_HOURS) เตือนแค่ในแอป ไม่ส่ง push แล้ว
         }
 
         new_state = dict(dedup_state or {})
         changed = False
+        imminent_redundant = _imminent_redundant(new_state.get("threshold"), threshold_value)
         for key, value in events.items():
             if new_state.get(key) == value:
                 continue
             if value is None:
-                new_state[key] = value  # เงื่อนไขหายไปแล้ว — แค่เคลียร์ state ไม่ต้องส่ง push
+                new_state[key] = value  # เงื่อนไขหายไปแล้ว แค่ล้าง state ไม่ต้องส่ง
+                changed = True
+                continue
+            if key == "imminent" and imminent_redundant:
+                # threshold รอบนี้บอกเวลาเริ่มไปแล้ว จด imminent ว่าส่งแล้วโดยไม่ส่งจริง
+                # ไม่งั้นชั่วโมงหน้าที่ยังอยู่ใน 2 ชม. จะส่งซ้ำ
+                new_state[key] = value
                 changed = True
                 continue
             title, body = _push_payload_for(
                 key, risk_group, transition, min_risk_horizon, min_risk_horizon_pm25,
                 min_risk_horizon_display_time, latest_pm25, trend_period, stale_hours, risk_alert,
             )
-            # อัปเดต state เฉพาะตอนส่งสำเร็จเท่านั้น — ถ้าพลาด (เครือข่าย/push service ขัดข้องชั่วคราว) ปล่อย
-            # ให้ลองใหม่รอบ scheduler ถัดไปแทนที่จะเงียบหายไปเฉยๆ
-            if send_push(endpoint, p256dh, auth, title, body, key):
+            # อัปเดต state เฉพาะตอนส่งสำเร็จ ถ้าพลาด (เน็ตหรือ push service มีปัญหาชั่วคราว)
+            # ให้ลองใหม่รอบหน้า ไม่ใช่เงียบหายไปเลย
+            send_info = {}
+            ok = send_push(endpoint, p256dh, auth, title, body, key, url=push_click_url(province), info=send_info)
+            log_push(
+                "scheduler", province, key, title, body, ok, subscription_id=sub_id, user_id=user_id,
+                risk_group=risk_group, dedup_value=value, recorded_at_utc=recorded_at_utc,
+                status_code=send_info.get("status_code"), error_type=send_info.get("error_type"),
+            )
+            if ok:
                 new_state[key] = value
                 changed = True
 
@@ -3340,7 +3544,7 @@ def api_push_subscribe():
         if province not in PROVINCES_BY_SLUG:
             return jsonify({"error": "ไม่พบจังหวัดนี้"}), 400
 
-        user_id = session.get("user_id")  # None = guest (ไม่บังคับ login เหมือน /api/notifications)
+        user_id = session.get("user_id")  # None = guest ไม่บังคับ login เหมือน /api/notifications
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute(
@@ -3361,9 +3565,10 @@ def api_push_subscribe():
 
 @app.route("/api/push/status", methods=["POST"])
 def api_push_status():
-    """จังหวัดที่ subscription ของเครื่องนี้ล็อกไว้จริง (หน้าตั้งค่าโชว์ค่านี้ ไม่ใช่จังหวัดที่กำลังดูอยู่)
-    POST ไม่ใช่ GET เพื่อไม่ให้ endpoint URL ของ push service ไปโผล่ใน query string/access log
-    ไม่บังคับ login เหมือน /api/push/subscribe — endpoint เองเป็นตัวระบุเครื่อง"""
+    """บอกว่า subscription ของเครื่องนี้ตั้งจังหวัดไว้ที่ไหน หน้าตั้งค่าแสดงค่านี้ ไม่ใช่จังหวัดที่กำลังดูอยู่
+
+    ใช้ POST แทน GET เพื่อไม่ให้ endpoint ของ push service ไปอยู่ใน query string หรือ access log
+    ไม่บังคับ login เหมือน /api/push/subscribe เพราะ endpoint ก็ระบุเครื่องได้อยู่แล้ว"""
     try:
         data = request.get_json(silent=True) or {}
         endpoint = str(data.get("endpoint", "")).strip()
@@ -3383,10 +3588,11 @@ def api_push_status():
 
 
 def move_push_subscriptions_with_home(user_id, old_home, new_home):
-    """ผู้ใช้เปลี่ยนจังหวัดหลัก -> ย้าย push ของทุกเครื่องในบัญชีนี้ไปจังหวัดใหม่ แต่เฉพาะ subscription ที่ยังล็อก
-    อยู่ที่จังหวัดหลักเดิม (province = old_home) — ถ้าผู้ใช้เลือกจังหวัดแจ้งเตือนเองเป็นจังหวัดอื่นไว้ในหน้าตั้งค่า
-    จะไม่ทับ; รีเซ็ต push_dedup_state เพราะเป็นจังหวัดใหม่ (เหมือนตอน subscribe ใหม่)
-    ห่อ try/except: ย้าย push ไม่สำเร็จต้องไม่ทำให้การบันทึกโปรไฟล์ล้ม"""
+    """เมื่อผู้ใช้เปลี่ยนจังหวัดหลัก ย้าย push ของทุกเครื่องในบัญชีไปจังหวัดใหม่ด้วย
+
+    ย้ายเฉพาะเครื่องที่ยังตั้งไว้ที่จังหวัดหลักเดิม (province = old_home) ถ้าผู้ใช้เลือกจังหวัดแจ้งเตือน
+    เป็นจังหวัดอื่นไว้เองในหน้าตั้งค่า จะไม่ไปทับ และล้าง push_dedup_state เหมือนตอนสมัครใหม่
+    ห่อ try/except ไว้ ถ้าย้ายไม่สำเร็จต้องไม่ทำให้การบันทึกโปรไฟล์ล้ม"""
     try:
         conn = get_db_connection()
         cur = conn.cursor()
@@ -3405,6 +3611,38 @@ def move_push_subscriptions_with_home(user_id, old_home, new_home):
         print(f"[push] move subscriptions failed for user {user_id}: {type(e).__name__}")
 
 
+@app.route("/api/push/link-user", methods=["POST"])
+def api_push_link_user():
+    """ผูก subscription ของเครื่องนี้กับผู้ใช้ที่ล็อกอินอยู่ หรือ null ถ้าเป็น guest
+
+    หน้าเว็บเรียกหลัง login, register, logout และตอนเปิดแอป เดิม user_id ถูกตั้งแค่ตอนกดเปิดแจ้งเตือน
+    ถ้าเปิดตอนเป็น guest แล้วค่อยล็อกอินเป็นกลุ่มผู้มีโรคประจำตัว push ยังใช้เกณฑ์ทั่วไป (37.5)
+    ขณะที่ในแอปใช้ 27.5
+
+    ไม่ล้าง push_dedup_state เพราะเงื่อนไขที่กลุ่มใหม่เข้าเกณฑ์แต่กลุ่มเดิมไม่เข้า ค่ายังเป็น None อยู่แล้ว
+    รอบหน้าก็จะส่งเอง ส่วนอันที่ส่งไปแล้วก็ไม่ควรส่งซ้ำ
+    ใช้ POST ด้วยเหตุผลเดียวกับ /api/push/status"""
+    try:
+        data = request.get_json(silent=True) or {}
+        endpoint = str(data.get("endpoint", "")).strip()
+        if not endpoint:
+            return jsonify({"error": "ไม่มี endpoint"}), 400
+        user_id = session.get("user_id")
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE push_subscriptions SET user_id = %s WHERE endpoint = %s AND user_id IS DISTINCT FROM %s",
+            (user_id, endpoint, user_id),
+        )
+        updated = cur.rowcount
+        conn.commit()
+        cur.close()
+        conn.close()
+        return jsonify({"ok": True, "updated": updated}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
 @app.route("/api/push/unsubscribe", methods=["POST"])
 def api_push_unsubscribe():
     try:
@@ -3417,14 +3655,14 @@ def api_push_unsubscribe():
             conn.commit()
             cur.close()
             conn.close()
-        return jsonify({"ok": True}), 200  # idempotent เสมอ แม้ไม่มีแถวตรงให้ลบ
+        return jsonify({"ok": True}), 200  # ตอบ ok เสมอ ถึงไม่มีแถวให้ลบก็ตาม
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 
 @app.route("/api/push/test", methods=["POST"])
 def api_push_test():
-    """ทดสอบส่ง push ตรงๆ ไม่ต้องรอ scheduler รอบถัดไป — ใช้ตอน dev เท่านั้น"""
+    """ส่ง push ทดสอบทันทีโดยไม่ต้องรอ scheduler ใช้ตอน dev เท่านั้น"""
     if not DEBUG:
         return jsonify({"error": "not available"}), 404
     try:
@@ -3432,15 +3670,19 @@ def api_push_test():
         endpoint = str(data.get("endpoint", "")).strip()
         conn = get_db_connection()
         cur = conn.cursor()
-        cur.execute("SELECT p256dh, auth FROM push_subscriptions WHERE endpoint = %s", (endpoint,))
+        cur.execute("SELECT id, p256dh, auth, user_id, province FROM push_subscriptions WHERE endpoint = %s",
+                    (endpoint,))
         row = cur.fetchone()
         cur.close()
         conn.close()
         if row is None:
             return jsonify({"error": "ไม่พบ subscription นี้"}), 404
-        p256dh, auth = row
-        ok = send_push(endpoint, p256dh, auth, "ทดสอบการแจ้งเตือน",
-                        "นี่คือข้อความทดสอบจากระบบพยากรณ์ PM2.5", "test")
+        sub_id, p256dh, auth, user_id, sub_province = row
+        title, body = "ทดสอบการแจ้งเตือน", "นี่คือข้อความทดสอบจากระบบพยากรณ์ PM2.5"
+        send_info = {}
+        ok = send_push(endpoint, p256dh, auth, title, body, "test", url=push_click_url(sub_province), info=send_info)
+        log_push("test", sub_province, "test", title, body, ok, subscription_id=sub_id, user_id=user_id,
+                 status_code=send_info.get("status_code"), error_type=send_info.get("error_type"))
         return jsonify({"ok": ok})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -3463,8 +3705,8 @@ def api_notifications():
             (province, NOTIF_SCAN_WINDOW),
         )
         snapshots = cur.fetchall()
-        # _level_transition_for()/_recent_levels() อ่านแค่ (recorded_at_utc, latest_pm25) สองคอลัมน์แรกของแต่ละ
-        # แถว ใช้ snapshots ตัวเต็มนี้ตรงๆ ได้เลยไม่ต้อง slice
+        # _level_transition_for() กับ _recent_levels() อ่านแค่ 2 คอลัมน์แรก (recorded_at_utc, latest_pm25)
+        # ส่ง snapshots ทั้งก้อนไปได้เลย ไม่ต้อง slice
 
         results = []
         for i, (recorded_at_utc, latest_pm25, trend_direction, trend_period) in enumerate(snapshots):
@@ -3480,9 +3722,8 @@ def api_notifications():
             transition = _level_transition_for(snapshots, i)
             improving = trend_direction == "down"
 
-            # เดิมโชว์แค่แถวที่ "เสี่ยง" เท่านั้น — ตอนนี้โชว์แถวที่มีเหตุการณ์น่าสนใจแบบใดแบบหนึ่งใน 4 แบบด้วย
-            # (ระดับเปลี่ยน/เสี่ยงจริง/แนวโน้มดีขึ้น) ข้อ 4 "สถานีเงียบ" ไม่เกี่ยวกับ endpoint นี้ (ดูคอมเมนต์ที่
-            # api_notifications_status())
+            # เดิมโชว์แค่แถวที่เสี่ยง ตอนนี้โชว์แถวที่มีเรื่องน่าสนใจด้วย (ระดับเปลี่ยน เสี่ยงจริง แนวโน้มดีขึ้น)
+            # เรื่องสถานีเงียบไม่เกี่ยวกับ endpoint นี้ (ดู api_notifications_status())
             current_at_risk = is_current_at_risk(latest_pm25, risk_group)
             if not (current_at_risk or risk_horizons or transition or improving):
                 continue
@@ -3522,8 +3763,8 @@ def api_notifications_status():
 
         conn = get_db_connection()
         cur = conn.cursor()
-        # LIMIT 1 ของจริง + LEVEL_TRANSITION_DEBOUNCE_ROWS แถวย้อนหลังเพิ่ม เพื่อให้ _level_transition_for()
-        # เช็ค debounce กับแถวปัจจุบัน (index 0) ได้ครบเหมือนที่ api_notifications() ทำ
+        # เอาแถวล่าสุด 1 แถว บวกย้อนหลังอีก LEVEL_TRANSITION_DEBOUNCE_ROWS แถว
+        # ให้ _level_transition_for() เช็ค debounce ของแถวล่าสุดได้เหมือนใน api_notifications()
         cur.execute(
             "SELECT recorded_at_utc, latest_pm25, trend_direction, trend_period FROM notification_log "
             "WHERE province = %s ORDER BY recorded_at_utc DESC LIMIT %s",
@@ -3556,14 +3797,15 @@ def api_notifications_status():
 
         (risk_horizons, fallback_horizons, risk_imminent, min_risk_horizon, min_risk_horizon_pm25,
          min_risk_horizon_display_time) = _imminent_risk_for(horizon_rows, risk_group, recorded_at_utc)
-        transition = _level_transition_for(snapshots, 0)
+        # ใช้แค่ส่วนตอนนี้ของกระดิ่ง ตัดทิ้งเมื่อข้อมูลเก่ากว่า TRANSITION_DISPLAY_MAX_AGE_H
+        transition = _current_transition_for_display(snapshots)
         high_pollution_risk = is_current_at_risk(latest_pm25, risk_group) or bool(risk_horizons)
         risk_alert = risk_alert_for(is_current_at_risk(latest_pm25, risk_group), risk_horizons,
                                     lambda h: _horizon_display_time(recorded_at_utc, h))
         recorded_at_th = pd.Timestamp(recorded_at_utc).tz_convert("Asia/Bangkok")
 
-        # ข้อ 4 "สถานีเงียบนานผิดปกติ" — อนุมานจากช่องว่างของเวลา ไม่ใช่ field ใหม่ที่ต้องเขียนตอน log เพราะ
-        # ช่วงที่ไม่ loggable (target_stale/imputed/fallback) ก็คือช่วงที่ไม่มีแถวใหม่เข้ามาอยู่แล้วโดยธรรมชาติ
+        # สถานีเงียบนานผิดปกติ: ดูจากช่องว่างของเวลา ไม่ต้องมีคอลัมน์ใหม่
+        # เพราะช่วงที่ไม่ลง log (ข้อมูลเก่า เติมค่า หรือใช้ทางสำรอง) ก็คือช่วงที่ไม่มีแถวใหม่อยู่แล้ว
         stale_hours, data_stale = _station_silence_for(recorded_at_utc)
 
         return jsonify({
@@ -3601,14 +3843,14 @@ def api_comparison():
             return jsonify({"error": "horizon ต้องอยู่ระหว่าง 1-24"}), 400
 
         model = request.args.get("model", "all")
-        # ชื่อรุ่นเก่า (lightgbm_pooled/xgboost_pooled) ยังรับอยู่ เพราะแถวเก่าใน prediction_log ใช้ชื่อเหล่านี้
+        # ยังรับชื่อรุ่นเก่า (lightgbm_pooled/xgboost_pooled) เพราะแถวเก่าใน prediction_log ใช้ชื่อพวกนี้
         valid_models = ("all", MODEL_LGB, MODEL_XGB, "lightgbm_pooled_v2", "xgboost_pooled_v2", "lightgbm_pooled", "xgboost_pooled", MODEL_NAIVE)
         if model not in valid_models:
             return jsonify({"error": "model ต้องเป็น " + "/".join(valid_models)}), 400
 
         conn = get_db_connection()
         cur = conn.cursor()
-        # ไม่มี calibration อีกต่อไป — actual_pm25_calibrated เท่ากับ actual_pm25 เสมอสำหรับแถวใหม่
+        # ไม่มี calibration แล้ว แถวใหม่ actual_pm25_calibrated เท่ากับ actual_pm25 เสมอ
         
         calibrated_expr = "COALESCE(actual_pm25_calibrated, actual_pm25)"
         if model == "all":
@@ -3663,7 +3905,7 @@ def api_comparison():
         n_matched = len(errors)
         n_backfill = sum(1 for p in points if p["source"] == "backfill")
 
-        # เลือกโมเดลเจาะจง -> ใช้ live-only สำหรับ MAE/bias ถ้ามีพอ (ดู summarize_errors) "all" ไม่ apply
+        # เลือกโมเดลเดียว: คิด MAE/bias จากข้อมูล live อย่างเดียวถ้ามีพอ (ดู summarize_errors) ถ้าเป็น "all" ไม่ใช้
         if model != "all":
             mae, bias, n_used, basis = summarize_errors(errors, live_errors)
         else:
@@ -3728,7 +3970,7 @@ def api_comparison_overview():
             by_model_errors.setdefault(model_used, {"all": [], "live": [], "n_backfill": 0, "n_live": 0, "coverage": []})
             by_model_errors[model_used]["all"].append(err)
 
-            # coverage: เหมือน /api/comparison (ดูคอมเมนต์ที่นั่น)
+            # coverage: คิดแบบเดียวกับ /api/comparison
             if pm25_lo is not None and pm25_hi is not None and model_used != "naive_fallback":
                 covered = pm25_lo <= actual <= pm25_hi
                 overall_coverage_flags.append(covered)
@@ -3817,14 +4059,13 @@ if __name__ == "__main__":
         scheduler.start()
         print("[scheduler] started - auto forecast every 1 hour")
 
-    # PORT ปรับได้ผ่าน env var — ใช้ตอน debug ปัญหา cache ของ service worker บนมือถือ (origin ใหม่ = cache ใหม่
-    # เสมอ โดยไม่ต้องง้อการล้าง cache ฝั่งอุปกรณ์ที่บางทีไม่เวิร์กจริงบน iOS Web Clip) ปกติไม่ตั้งค่า = 5000 เหมือนเดิม
+    # ตั้ง PORT ผ่าน env var ได้ ใช้ตอนไล่ปัญหาแคช service worker บนมือถือ เปลี่ยน port ก็ได้ origin ใหม่ แคชใหม่
+    # ไม่ต้องพึ่งการล้างแคชบนเครื่อง ซึ่งบางทีไม่ได้ผลบน iOS Web Clip ไม่ตั้งก็ใช้ 5000
     port = int(os.environ.get("PORT", 5000))
-    # HTTPS=1 เปิด self-signed cert สำหรับทดสอบ — Notification/PushManager/serviceWorker ต้องการ "secure
-    # context" เสมอ (HTTPS หรือ localhost เท่านั้น) ทดสอบผ่าน LAN IP ด้วย http:// ธรรมดาจะไม่มีทาง trigger
-    # permission prompt จริงได้เลยไม่ว่าจะแก้โค้ดยังไงก็ตาม
-    # ใช้ไฟล์ถาวรจาก scripts/tools/generate_dev_cert.py ถ้ามี (ไม่ต้องกดผ่านคำเตือน cert ซ้ำทุกครั้งที่ restart
-    # เหมือน adhoc ที่ Werkzeug สุ่ม cert ใหม่ทุกรอบ) ไม่มีไฟล์ค่อย fallback ไปใช้ adhoc
+    # HTTPS=1 เปิด cert แบบ self-signed ไว้ทดสอบ เพราะ Notification/PushManager/serviceWorker ใช้ได้แค่ใน secure context
+    # (HTTPS หรือ localhost) ถ้าเข้าทาง IP ในวงแลนด้วย http:// จะไม่มีหน้าขออนุญาตแจ้งเตือนขึ้นเลย
+    # ถ้ามีไฟล์จาก scripts/tools/generate_dev_cert.py จะใช้ไฟล์นั้น ไม่ต้องกดผ่านคำเตือน cert ใหม่ทุกครั้งที่ restart
+    # แบบ adhoc ที่ Werkzeug สร้าง cert ใหม่ทุกรอบ ถ้าไม่มีไฟล์ค่อยใช้ adhoc
     _dev_cert = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_cert.pem")
     _dev_key = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_key.pem")
     if os.environ.get("HTTPS") != "1":
@@ -3833,8 +4074,8 @@ if __name__ == "__main__":
         ssl_context = (_dev_cert, _dev_key)
     else:
         ssl_context = "adhoc"
-    # LAN=1 เปิดให้อุปกรณ์อื่นในวงแลนเดียวกันเข้าถึงได้ (ทดสอบมือถือ) — ปกติไม่ตั้งค่า = "127.0.0.1" เหมือนเดิม
-    # ก่อนเพิ่มงาน Web Push (ปลอดภัยกว่าเป็นค่าเริ่มต้น เพราะ DEBUG=True เปิด Werkzeug interactive debugger
-    # อยู่ด้วย เปิดให้ทั้งวงแลนเข้าถึงได้ตลอดเวลาโดยไม่ตั้งใจจะเพิ่มพื้นที่เสี่ยงโดยไม่จำเป็น)
+    # LAN=1 ให้เครื่องอื่นในวงแลนเดียวกันเข้าได้ (ไว้ทดสอบมือถือ) ไม่ตั้งก็ใช้ 127.0.0.1
+    # ค่าเริ่มต้นปลอดภัยกว่า เพราะ DEBUG=True เปิด debugger ของ Werkzeug อยู่ ถ้าเปิดให้ทั้งวงแลนเข้าได้ตลอด
+    # ก็เสี่ยงโดยไม่จำเป็น
     host = "0.0.0.0" if os.environ.get("LAN") == "1" else "127.0.0.1"
     app.run(host=host, port=port, debug=DEBUG, ssl_context=ssl_context)

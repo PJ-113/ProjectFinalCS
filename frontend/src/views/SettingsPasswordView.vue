@@ -4,7 +4,7 @@ import { Check, ChevronLeft, TriangleAlert } from '@lucide/vue'
 import { changePassword } from '../auth'
 import { t } from '../i18n'
 
-// แยกออกมาจากหน้าโปรไฟล์เดิม (ProfileView.vue → SettingsProfileView.vue) เป็นหน้าย่อยของ /settings
+// แยกออกมาจากหน้าโปรไฟล์เดิม เป็นหน้าย่อยของ /settings
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmNewPassword = ref('')
@@ -73,7 +73,7 @@ async function handleChangePassword() {
 </template>
 
 <style scoped>
-/* โทเคนสีมาจาก :root ใน main.css — หน้าตาชุดเดียวกับ SettingsProfileView.vue */
+/* สีมาจาก :root ใน main.css หน้าตาชุดเดียวกับ SettingsProfileView.vue */
 .settings-sub-page {
   min-height: 100vh;
   padding: var(--app-top-offset) 16px calc(var(--app-bottom-offset) + 24px);
@@ -123,7 +123,7 @@ input {
   background: var(--card);
   color: var(--ink);
   font-family: inherit;
-  font-size: 1rem; /* >=16px กัน iOS zoom เข้าช่องพิมพ์ */
+  font-size: 1rem; /* ตัวอักษรอย่างน้อย 16px กัน iOS ซูมเข้าตอนแตะช่องพิมพ์ */
 }
 input:focus-visible,
 .btn:focus-visible,

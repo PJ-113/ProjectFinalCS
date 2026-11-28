@@ -4,25 +4,24 @@ import { useRoute } from "vue-router";
 import { X, Download, Share } from "@lucide/vue";
 import { t } from "../i18n";
 
-// ใช้ path ตรงไปที่ public/pwa-192x192.png (ไฟล์เดียวกับไอคอน PWA/favicon/push notification)
-// แทนที่จะ import จาก src/assets/logo-icon.svg (โลโก้เก่า คนละไฟล์กัน ไม่ sync กันอัตโนมัติ)
+// ใช้ public/pwa-192x192.png ตรงๆ (ไฟล์เดียวกับไอคอน PWA/favicon/push)
+// ไม่ import src/assets/logo-icon.svg เพราะเป็นโลโก้เก่า คนละไฟล์กัน
 const logoIcon = "/pwa-192x192.png";
 
-// ไม่โชว์ในหน้า login/register — ผู้ใช้กำลังโฟกัสกรอกฟอร์ม ไม่ควรมีแบนเนอร์มาบังหรือแย่งความสนใจ
+// ไม่แสดงในหน้า login/register ผู้ใช้กำลังกรอกฟอร์ม ไม่ควรมีแบนเนอร์มาบัง
 const HIDDEN_ROUTES = ["login", "register"];
 const route = useRoute();
 const hiddenByRoute = computed(() => HIDDEN_ROUTES.includes(route.name));
 
-// แบนเนอร์ชวนติดตั้งแอป (PWA) — เก็บ event `beforeinstallprompt` ไว้เอง เพราะเบราว์เซอร์ยิง event นี้
-// แค่ครั้งเดียวตอนโหลดหน้า ถ้าไม่ดักไว้ (preventDefault) เบราว์เซอร์จะโชว์ popup ของตัวเองแทนและเราจะเรียก
-// ปุ่ม "ติดตั้ง" ของเราเองไม่ได้อีกเลยจนกว่าจะโหลดหน้าใหม่
-// iOS (Safari/Chrome-on-iOS ก็ยังใช้ WebKit) ไม่ส่ง event นี้เลย ต้องเดาจาก user agent แทน และบอกวิธีกดเอง
-// เพราะ Apple ไม่เปิดให้เว็บเรียก prompt ติดตั้งเองได้
+// แบนเนอร์ชวนติดตั้งแอป ต้องเก็บ event `beforeinstallprompt` ไว้เอง เพราะเบราว์เซอร์ส่งมาแค่ครั้งเดียวตอนโหลดหน้า
+// ถ้าไม่ดักไว้ (preventDefault) เบราว์เซอร์จะแสดง popup ของตัวเอง และปุ่ม "ติดตั้ง" ของเราจะใช้ไม่ได้จนกว่าจะโหลดหน้าใหม่
+// iOS ไม่ส่ง event นี้เลย (Chrome บน iOS ก็ใช้ WebKit) ต้องดูจาก user agent แล้วบอกวิธีกดเอง
+// เพราะ Apple ไม่ให้เว็บเรียกหน้าติดตั้งเอง
 
-const SHOW_DELAY_MS = 2000; // หน่วงสักพักก่อนโผล่ ไม่ให้รู้สึกโดนยัดเยียดทันทีที่หน้าโหลดเสร็จ
+const SHOW_DELAY_MS = 2000; // รอสักพักค่อยโผล่ ไม่ให้รู้สึกโดนยัดเยียดตั้งแต่หน้าเพิ่งโหลด
 
-// ไม่มีการจำการปิด (dismiss) ข้ามรอบเลย — กด "ไม่ใช่ตอนนี้" แค่ซ่อนแบนเนอร์ของรอบนี้เท่านั้น ตั้งใจให้ขึ้นใหม่
-// ทุกครั้งที่เปิด/โหลดหน้าเว็บ ตราบใดที่ยังไม่ได้ติดตั้งแอปจริง (isStandalone() เท่านั้นที่หยุดมันถาวร)
+// ไม่จำว่าเคยกดปิด กด "ไม่ใช่ตอนนี้" แค่ซ่อนรอบนี้ ตั้งใจให้ขึ้นใหม่ทุกครั้งที่เปิดเว็บจนกว่าจะติดตั้งจริง
+// (isStandalone() เป็นตัวเดียวที่ทำให้หยุดถาวร)
 const show = ref(false);
 const mode = ref("android"); // "android" | "ios"
 let deferredPrompt = null;
@@ -60,19 +59,19 @@ function onAppInstalled() {
 async function install() {
   if (!deferredPrompt) return;
   deferredPrompt.prompt();
-  await deferredPrompt.userChoice; // ไม่ต้องสนใจผลว่า accepted/dismissed — ทั้งสองแบบปิดแบนเนอร์ของเราเหมือนกัน
+  await deferredPrompt.userChoice; // ไม่ต้องดูว่าผู้ใช้กดยอมรับหรือปฏิเสธ ยังไงก็ปิดแบนเนอร์ของเรา
   deferredPrompt = null;
   show.value = false;
 }
 
 function dismiss() {
-  show.value = false; // แค่ซ่อนรอบนี้ — ไม่บันทึกอะไรไว้เลย เปิดหน้าใหม่/รีเฟรชแล้วจะขึ้นอีกถ้ายังไม่ได้ติดตั้ง
+  show.value = false; // แค่ซ่อนรอบนี้ ไม่บันทึกอะไร เปิดหรือรีเฟรชหน้าใหม่จะขึ้นอีกถ้ายังไม่ได้ติดตั้ง
 }
 
 onMounted(() => {
   window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
   window.addEventListener("appinstalled", onAppInstalled);
-  // iOS ไม่มี beforeinstallprompt ให้รอ เช็คได้ทันที
+  // iOS ไม่มี beforeinstallprompt ให้รอ เช็คได้เลย
   if (isIOS()) maybeShow();
 });
 onUnmounted(() => {

@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Bell, BellDot, TriangleAlert, Info, Sparkles, Settings } from '@lucide/vue'
+import { Bell, BellDot, TriangleAlert, Info, Sparkles, Settings, TrendingUp, TrendingDown } from '@lucide/vue'
 import { authState, fetchCurrentUser, isAdmin } from '../auth'
 import {
   notificationState,
@@ -10,6 +10,7 @@ import {
   RISK_ALERT_NOTE,
   buildImprovingTrendMessage,
   buildStationSilenceMessage,
+  buildLevelTransitionMessage,
   notificationHistory,
   fetchNotificationHistory,
   summarizeHistoryItem,
@@ -17,14 +18,14 @@ import {
 } from '../notifications'
 import { provinceState, fetchProvinces } from '../provinces'
 import { t } from '../i18n'
-// โลโก้ DustCast24 ไฟล์เดียวกับไอคอน PWA/favicon (public/) — ไม่ใช้ src/assets/logo-icon.svg เดิม (โลโก้เก่า)
+// ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/ ไม่ใช้ src/assets/logo-icon.svg ซึ่งเป็นโลโก้เก่า
 const logoIcon = '/pwa-192x192.png'
 
-// เปิด/ปิดการแสดง login/register/ตั้งค่า + กระดิ่งแจ้งเตือน
+// เปิด/ปิดปุ่ม login, register, ตั้งค่า และกระดิ่ง
 const SHOW_EXTRA_FEATURES = true
-// เปิด/ปิดลิงก์หน้าเปรียบเทียบ (/compare) — สิทธิ์เข้าหน้าจริงบังคับโดย route guard ใน router/index.js
+// เปิด/ปิดลิงก์หน้าเปรียบเทียบ (/compare) สิทธิ์เข้าหน้าจริงเช็คที่ route guard ใน router/index.js
 const SHOW_COMPARE = true
-// เปิด/ปิดลิงก์หน้าแผนที่ภาพรวม (/map) — ปิดไว้: รวมเข้า Dashboard ที่ "/" แล้ว (DashboardMap.vue)
+// เปิด/ปิดลิงก์หน้าแผนที่ (/map) ตอนนี้ปิดไว้ เพราะรวมเข้าไปในหน้าแรกแล้ว (DashboardMap.vue)
 const SHOW_MAP = false
 
 const notifOpen = ref(false)
@@ -32,13 +33,13 @@ const notifWrapperEl = ref(null)
 
 function toggleNotif() {
   notifOpen.value = !notifOpen.value
-  // ดึงประวัติเมื่อเปิด dropdown เท่านั้น ใช้จังหวัดเดียวกับที่ badge สถานะกำลังเฝ้าอยู่
-  // (home_province ถ้าตั้งไว้ ไม่งั้น dropdown ที่เลือกอยู่)
+  // ดึงประวัติตอนเปิด dropdown เท่านั้น ใช้จังหวัดเดียวกับที่กระดิ่งเฝ้าอยู่
+  // (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่เลือกดูอยู่)
   if (notifOpen.value) fetchNotificationHistory(5, authState.user?.home_province || provinceState.selected)
 }
 
-// เลือกจังหวัดที่กระดิ่งจะเฝ้า: ถ้า user ตั้ง home_province ไว้ ใช้ /api/notifications/status
-// (แยกจาก dropdown เลือกจังหวัดที่ใช้ดูพยากรณ์อยู่) ไม่งั้นใช้ /api/forecast ตามจังหวัดที่เลือกดูอยู่
+// เลือกว่ากระดิ่งจะเฝ้าจังหวัดไหน ถ้าผู้ใช้ตั้ง home_province ไว้จะใช้ /api/notifications/status
+// ไม่งั้นใช้ /api/forecast ของจังหวัดที่เลือกดูอยู่
 function refreshNotificationWatch() {
   if (authState.user?.home_province) {
     fetchHomeProvinceStatus(authState.user.home_province)
@@ -55,9 +56,9 @@ function handleOutsideClick(e) {
 }
 
 onMounted(() => {
-  fetchProvinces() // โหลดรายชื่อจังหวัดไว้ให้หน้าพยากรณ์/เปรียบเทียบใช้ (ไม่ขึ้นกับ SHOW_EXTRA_FEATURES)
+  fetchProvinces() // โหลดรายชื่อจังหวัดไว้ให้หน้าอื่นใช้ (ไม่ขึ้นกับ SHOW_EXTRA_FEATURES)
   if (SHOW_EXTRA_FEATURES) {
-    // รอ fetchCurrentUser() เสร็จก่อน แล้วค่อยเช็ค authState.user?.home_province
+    // รอ fetchCurrentUser() เสร็จก่อน แล้วค่อยดู authState.user?.home_province
     fetchCurrentUser().then(refreshNotificationWatch)
   }
   document.addEventListener('click', handleOutsideClick)
@@ -66,12 +67,12 @@ onUnmounted(() => {
   document.removeEventListener('click', handleOutsideClick)
 })
 
-// เมื่อ home_province เปลี่ยน อัปเดตจังหวัดที่กระดิ่งเฝ้าโดยไม่ต้องรีเฟรชหน้า
+// home_province เปลี่ยน ให้กระดิ่งเปลี่ยนจังหวัดตามโดยไม่ต้องรีเฟรชหน้า
 watch(() => authState.user?.home_province, () => {
   if (SHOW_EXTRA_FEATURES) refreshNotificationWatch()
 })
 
-// คำนวณ summary/timeLabel ครั้งเดียวต่อ item แทนที่จะเรียกฟังก์ชันซ้ำหลายครั้งในเทมเพลต
+// คิด summary/timeLabel ครั้งเดียวต่อ item ไม่ต้องเรียกซ้ำหลายรอบใน template
 const riskAlertText = computed(() =>
   notificationState.riskAlert ? buildRiskAlert(notificationState.riskAlert, notificationState.riskGroup) : null,
 )
@@ -88,9 +89,9 @@ const historyItems = computed(() =>
 </script>
 
 <template>
-  <!-- Header แบบ A "แถบเต็มความกว้าง" (เลือกจาก mockup บน Design canvas): แถบทึบติดขอบบน เส้นคั่นล่าง
-       ไม่ลอยทับเนื้อหา — ซ้าย โลโก้+DustCast24 และเมนู (ขีดเส้นใต้หน้าที่อยู่), ขวา กระดิ่ง | ปุ่มตั้งค่า
-       มือถือเหลือโลโก้+กระดิ่ง (เมนูอยู่ BottomTabBar.vue) -->
+  <!-- header แบบแถบเต็มความกว้าง ติดขอบบน มีเส้นคั่นล่าง ไม่ลอยทับเนื้อหา
+       ซ้ายเป็นโลโก้ ชื่อแอป และเมนู (หน้าปัจจุบันมีขีดเส้นใต้) ขวาเป็นกระดิ่งกับปุ่มตั้งค่า
+       บนมือถือเหลือแค่โลโก้กับกระดิ่ง เมนูไปอยู่ที่ BottomTabBar.vue -->
   <header class="app-header" :class="{ 'app-header-open': notifOpen }">
     <div class="app-header-left">
       <router-link to="/" class="brand">
@@ -119,9 +120,9 @@ const historyItems = computed(() =>
           <div class="notif-dropdown-title">{{ t('การแจ้งเตือน') }}</div>
           <div v-if="notificationState.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <template v-else>
-            <!-- คำเตือนฝุ่นสูงข้อความเดียว (CHANGELOG 272) แทน 2 กล่องเดิม (ใกล้ถึงช่วงเสี่ยง + ช่วงนี้ฝุ่นสูง) —
-                 builder เดียวกับแบนเนอร์หน้าแรก; เดิมกล่อง "ใกล้ถึงช่วงเสี่ยง" ส่ง notificationState (camelCase)
-                 เข้า builder ที่อ่าน snake_case จึงขึ้น undefined/{time} — แก้ไปในตัวด้วย -->
+            <!-- คำเตือนฝุ่นสูงข้อความเดียว แทนกล่อง "ใกล้ถึงช่วงเสี่ยง" กับ "ช่วงนี้ฝุ่นสูง" ที่เคยแยกกัน
+                 ใช้ builder ตัวเดียวกับแบนเนอร์หน้าแรก กล่องเดิมส่ง notificationState (camelCase) เข้า builder ที่อ่าน
+                 snake_case เลยขึ้น undefined/{time} ตอนรวมก็แก้ไปด้วย -->
             <div v-if="riskAlertText" class="notif-item notif-item-alert">
               <TriangleAlert :size="22" :stroke-width="2" aria-hidden="true" />
               <span class="notif-alert-body">
@@ -130,22 +131,35 @@ const historyItems = computed(() =>
                 <span class="notif-alert-note">{{ t(RISK_ALERT_NOTE) }}</span>
               </span>
             </div>
+            <!-- ระดับฝุ่นเปลี่ยนในรอบล่าสุด เดิมมีแค่ในประวัติกับ Web Push ส่วนนี้เลยขึ้น "ปกติ"
+                 ทั้งที่ push เพิ่งบอกว่าอากาศแย่ลง ใช้ข้อความเดียวกับประวัติและ push -->
+            <div
+              v-if="notificationState.transition"
+              class="notif-item"
+              :class="notificationState.transition.direction === 'worse' ? 'notif-item-alert' : 'notif-item-good'"
+            >
+              <component
+                :is="notificationState.transition.direction === 'worse' ? TrendingUp : TrendingDown"
+                :size="22" :stroke-width="2" aria-hidden="true"
+              />
+              <span>{{ buildLevelTransitionMessage(notificationState.transition) }}</span>
+            </div>
             <div v-if="notificationState.fallbackHorizons.length > 0" class="notif-item notif-item-info">
               <Info :size="22" :stroke-width="2" aria-hidden="true" />
               <span>{{ t('ข้อมูลบางช่วงไม่ครบ ใช้ค่าพยากรณ์ชั่วคราว (ความเชื่อมั่นต่ำ)') }}</span>
             </div>
-            <!-- ข้อ 4 "สถานีเงียบนานผิดปกติ" — ตั้งเฉพาะตอนเฝ้า home_province ผ่าน fetchHomeProvinceStatus() -->
+            <!-- สถานีเงียบนานผิดปกติ มีเฉพาะตอนเฝ้า home_province ผ่าน fetchHomeProvinceStatus() -->
             <div v-if="notificationState.dataStale" class="notif-item notif-item-info">
               <Info :size="22" :stroke-width="2" aria-hidden="true" />
               <span>{{ buildStationSilenceMessage(notificationState.staleHours) }}</span>
             </div>
-            <!-- ข้อ 3 "แนวโน้มฝุ่นจะดีขึ้น" (ข่าวดี) วางหลังสุด เพราะการแจ้งเตือนด้านความเสี่ยง/คุณภาพข้อมูลสำคัญกว่า -->
+            <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) วางไว้ท้ายสุด เพราะเรื่องความเสี่ยงกับคุณภาพข้อมูลสำคัญกว่า -->
             <div v-if="notificationState.trendDirection === 'down'" class="notif-item notif-item-good">
               <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
               <span>{{ buildImprovingTrendMessage(notificationState.trendPeriod) }}</span>
             </div>
             <div
-              v-if="!riskAlertText
+              v-if="!riskAlertText && !notificationState.transition
                 && !notificationState.dataStale && notificationState.trendDirection !== 'down'
                 && notificationState.fallbackHorizons.length === 0"
               class="notif-empty"
@@ -177,7 +191,7 @@ const historyItems = computed(() =>
       <router-link v-if="!authState.user && authState.status !== 'loading'" to="/login" class="header-link desktop-only">
         {{ t('เข้าสู่ระบบ') }}
       </router-link>
-      <!-- ปุ่มตั้งค่า: login แล้วมีรูปย่อ (ตัวอักษรแรกของอีเมล), ยังไม่ login เป็นไอคอนเฟือง -->
+      <!-- ปุ่มตั้งค่า: ล็อกอินแล้วเป็นวงกลมตัวอักษรแรกของอีเมล ยังไม่ล็อกอินเป็นไอคอนเฟือง -->
       <router-link to="/settings" class="settings-pill desktop-only" active-class="settings-pill-active">
         <span v-if="authState.user" class="settings-avatar" aria-hidden="true">{{ avatarLetter }}</span>
         <Settings v-else :size="18" :stroke-width="2" class="settings-gear" aria-hidden="true" />
@@ -194,7 +208,7 @@ const historyItems = computed(() =>
   left: 0;
   right: 0;
   z-index: 100;
-  /* iOS แบบติดตั้ง (standalone) เนื้อหาเริ่มใต้ status bar — ดันลงด้วย safe-area */
+  /* ตอนติดตั้งเป็นแอปบน iOS เนื้อหาจะเริ่มใต้ status bar ดันลงด้วย safe-area */
   padding: env(safe-area-inset-top, 0px) max(32px, env(safe-area-inset-right, 0px)) 0 max(32px, env(safe-area-inset-left, 0px));
   height: calc(var(--app-header-h) + env(safe-area-inset-top, 0px));
   box-sizing: border-box;
@@ -352,7 +366,7 @@ const historyItems = computed(() =>
 .settings-pill:focus-visible,
 .notif-bell:focus-visible { border-radius: 999px; }
 
-/* จุดแจ้งเตือนบนไอคอนกระดิ่ง (ขอบสีเดียวกับพื้น header ให้แยกจากไอคอนชัด) */
+/* จุดแจ้งเตือนบนกระดิ่ง ขอบสีเดียวกับพื้น header จะได้แยกจากไอคอนชัด */
 .notif-bell-alert::after {
   content: '';
   position: absolute;
@@ -512,8 +526,8 @@ const historyItems = computed(() =>
   text-decoration: underline;
 }
 
-/* ต้องอยู่หลังกฎฐานของ .notif-dropdown/.notif-backdrop/.notif-grip เพื่อให้ media query นี้ทับได้ */
-/* มือถือ (≤720px): เหลือแค่ brand + กระดิ่งแถวเดียว — ลิงก์ tab/login/register อยู่ใน BottomTabBar.vue */
+/* ต้องอยู่หลังกฎหลักของ .notif-dropdown/.notif-backdrop/.notif-grip ไม่งั้น media query นี้ทับไม่ได้ */
+/* มือถือ (≤720px): เหลือแค่โลโก้กับกระดิ่งแถวเดียว ลิงก์อื่นอยู่ใน BottomTabBar.vue */
 @media (max-width: 720px) {
   .desktop-only { display: none !important; }
   .app-header {
@@ -526,7 +540,7 @@ const historyItems = computed(() =>
   .app-header-auth { gap: 0; }
   .notif-bell-alert::after { top: 10px; right: 11px; }
 
-  /* dropdown แจ้งเตือน → bottom sheet เต็มความกว้าง + backdrop มืด; ยก header เหนือ tab bar ตอนเปิดด้วย z-index */
+  /* dropdown แจ้งเตือนกลายเป็น bottom sheet เต็มความกว้างพร้อมพื้นหลังมืด และยก header ขึ้นเหนือ tab bar ตอนเปิด */
   .app-header-open { z-index: 250; }
   .notif-backdrop {
     display: block;

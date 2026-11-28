@@ -4,13 +4,13 @@ import { Search, X, Check } from '@lucide/vue'
 import { provinceState } from '../provinces'
 import { t, provinceName, provinceSearchText } from '../i18n'
 
-// bottom sheet บนมือถือ / dialog กลางจอบนเดสก์ท็อป สำหรับเลือกจังหวัด (20 จังหวัด) พร้อมช่องค้นหา
-// ไม่ตัดสินใจเองว่าเลือกแล้วทำอะไร: emit 'select' (ค่า province_en หรือ '' = ไม่ระบุ) ให้ผู้เรียกจัดการ
-// Teleport ไป body จึงใช้โทเคนสี global (:root ใน main.css) ไม่ inherit จากหน้าที่เรียกใช้
+// ตัวเลือกจังหวัด (20 จังหวัด) พร้อมช่องค้นหา มือถือเป็น bottom sheet จอใหญ่เป็น dialog กลางจอ
+// ไม่ได้ตัดสินใจเองว่าเลือกแล้วทำอะไร แค่ emit 'select' (province_en หรือ '' = ไม่ระบุ) ให้ผู้เรียกจัดการ
+// ใช้ Teleport ไปที่ body จึงใช้สีจาก :root ใน main.css ไม่ได้สืบทอดจากหน้าที่เรียก
 const props = defineProps({
   open: { type: Boolean, default: false },
   selected: { type: String, default: '' }, // province_en ที่ติ๊กถูกอยู่ ('' = ไม่ระบุ)
-  allowNone: { type: Boolean, default: false }, // แสดงแถว "ไม่ระบุ" ด้านบน (ใช้ในโปรไฟล์)
+  allowNone: { type: Boolean, default: false }, // แสดงแถว "ไม่ระบุ" ไว้บนสุด (ใช้ในหน้าข้อมูลส่วนตัว)
 })
 const emit = defineEmits(['close', 'select'])
 
@@ -33,7 +33,7 @@ function onKeydown(e) {
   if (e.key === 'Escape') emit('close')
 }
 
-// ผูก Esc เฉพาะตอนเปิด และคืนค่า query ทุกครั้งที่เปิดใหม่ (ไม่ค้างคำค้นเดิม)
+// ผูกปุ่ม Esc เฉพาะตอนเปิด และล้างคำค้นทุกครั้งที่เปิดใหม่
 watch(
   () => props.open,
   (isOpen) => {
@@ -78,7 +78,6 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
               @click="pick(p.province_en)"
             >
               <span class="province-name">{{ provinceName(p) }}</span>
-              <span v-if="p.is_zero_shot" class="zs-badge">zero-shot</span>
               <Check v-if="p.province_en === selected" :size="20" :stroke-width="2.4" class="check" />
             </button>
           </li>
@@ -112,7 +111,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
   padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
   box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
 }
-/* เดสก์ท็อป: dialog กลางจอ แทน sheet ชิดล่าง */
+/* จอใหญ่: dialog กลางจอแทน sheet ชิดล่าง */
 @media (min-width: 721px) {
   .sheet-backdrop { align-items: center; }
   .sheet { border-radius: 24px; max-height: 70vh; padding-top: 16px; }
@@ -165,7 +164,7 @@ h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
   background: transparent;
   color: var(--ink);
   font-family: inherit;
-  font-size: 1rem; /* >=16px กัน iOS zoom เข้าช่องพิมพ์ */
+  font-size: 1rem; /* ตัวอักษรอย่างน้อย 16px กัน iOS ซูมเข้าตอนแตะช่องพิมพ์ */
 }
 
 .province-list {
@@ -194,13 +193,5 @@ h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
 .province-row.active { font-weight: 700; color: var(--accent); }
 .province-name { flex: 1; }
 .check { flex-shrink: 0; }
-.zs-badge {
-  font-size: 0.72rem;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--track);
-  color: var(--muted);
-}
 .empty { padding: 20px 8px; color: var(--muted); }
 </style>

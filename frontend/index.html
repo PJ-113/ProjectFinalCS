@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8">
     <link rel="icon" href="/favicon.ico">
-    <!-- iOS ไม่อ่านไอคอนจาก manifest.webmanifest เหมือน Android ต้องมี apple-touch-icon ชัดเจน
-         ไม่งั้น "Add to Home Screen" จะ fallback เป็นไอคอนตัวอักษรแรกของชื่อแอปเอง (ปัญหาที่เจอ) -->
+    <!-- iOS ไม่อ่านไอคอนจาก manifest.webmanifest แบบ Android ต้องใส่ apple-touch-icon ไว้ตรงนี้
+         ไม่งั้นตอน "Add to Home Screen" จะได้ไอคอนเป็นตัวอักษรแรกของชื่อแอปแทน -->
     <link rel="apple-touch-icon" href="/pwa-192x192.png?v=2">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#6b7f96">
@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700&family=Prompt:wght@500;600&display=swap" rel="stylesheet">
     <title>พยากรณ์ PM2.5 - ภาคอีสาน</title>
-    <!-- ตั้ง data-theme ก่อน render (กันจอสว่างวาบก่อนสลับเป็นมืด) — ต้องตรงกับ src/theme.js -->
+    <!-- ตั้ง data-theme ก่อนหน้าจะแสดง กันจอสว่างแวบก่อนเปลี่ยนเป็นธีมมืด ต้องตรงกับ src/theme.js -->
     <script>
       (function () {
         var mode = null;

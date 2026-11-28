@@ -138,7 +138,7 @@ function bindPopupButtons(marker, provinceEn) {
       let next = parseInt(input.value, 10);
       if (Number.isNaN(next)) next = selectedHorizon.value;
       next = Math.min(MAX_HORIZON, Math.max(MIN_HORIZON, next));
-      input.value = next; // สะท้อนค่าหลัง clamp ให้เห็นทันที
+      input.value = next; // แสดงค่าหลัง clamp ให้เห็นทันที
       if (next !== selectedHorizon.value) {
         selectedHorizon.value = next;
         loadOverview();
@@ -170,7 +170,7 @@ function createOrUpdateMarkers(provinces) {
       return;
     }
 
-    // L.marker+divIcon ไม่มี setStyle() ต้อง setIcon() ใหม่ทั้งก้อนแทน
+    // L.marker ที่ใช้ divIcon ไม่มี setStyle() ต้อง setIcon() ใหม่ทั้งอัน
     marker.setIcon(markerIcon(valueForColor, color));
     marker.setPopupContent(popupHtmlFor(p));
     marker.setTooltipContent(tooltipHtmlFor(p));

@@ -1,8 +1,8 @@
 import { reactive } from 'vue'
 
-// ธีมสว่าง/มืด — เลือกได้ 3 แบบในหน้าตั้งค่า: 'light' | 'dark' | 'system'
-// เลือกสว่าง/มืด = เก็บค่าไว้ใน localStorage, เลือก "ตามระบบ" = ลบค่าที่เก็บทิ้ง แล้วตามธีมของเครื่อง
-// (prefers-color-scheme) ต่อไป รวมถึงตอนเครื่องสลับโหมดกลางคัน ธีมของทุกหน้าอ่านจาก attribute data-theme บน <html>
+// ธีมสว่าง/มืด เลือกได้ 3 แบบในหน้าตั้งค่า: 'light' | 'dark' | 'system'
+// เลือกสว่างหรือมืดจะเก็บไว้ใน localStorage ถ้าเลือก "ตามระบบ" จะลบค่านั้นทิ้งแล้วตามธีมเครื่อง
+// (prefers-color-scheme) รวมถึงตอนเครื่องสลับโหมดระหว่างใช้ ทุกหน้าอ่านธีมจาก data-theme บน <html>
 const STORAGE_KEY = 'pm25_theme'
 const THEME_COLOR = { light: '#f6f4ef', dark: '#0e1013' } // meta theme-color = สี --ground ของแต่ละธีม
 
@@ -11,7 +11,7 @@ function readStored() {
     const v = localStorage.getItem(STORAGE_KEY)
     return v === 'light' || v === 'dark' ? v : null
   } catch {
-    return null // private mode / ปิด storage — ใช้ธีมเครื่องแทน ไม่ให้แอปพัง
+    return null // private mode หรือปิด storage ไว้ ใช้ธีมเครื่องแทน แอปจะได้ไม่พัง
   }
 }
 
@@ -35,7 +35,7 @@ function apply(mode) {
 
 export function initTheme() {
   apply(themeState.mode)
-  // เลือก "ตามระบบ" อยู่ -> ตามเครื่องต่อไปเวลาเครื่องสลับโหมดกลางคัน
+  // เลือก "ตามระบบ" อยู่ ถ้าเครื่องสลับโหมดก็เปลี่ยนตาม
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
     if (themeState.preference !== 'system') return
     themeState.mode = systemTheme()

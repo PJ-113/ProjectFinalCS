@@ -149,7 +149,7 @@ async function handleSubmit() {
 </template>
 
 <style scoped>
-/* โทเคนสีธีมมาจาก :root ใน main.css (ใช้ชุดเดียวกับหน้าพยากรณ์/แผนที่/โปรไฟล์) */
+/* สีธีมมาจาก :root ใน main.css (ชุดเดียวกับหน้าอื่น) */
 .auth-page {
   min-height: 100vh;
   padding: var(--app-top-offset) 16px calc(var(--app-bottom-offset) + 24px);
@@ -191,7 +191,7 @@ input {
   background: var(--card);
   color: var(--ink);
   font-family: inherit;
-  font-size: 1rem; /* >=16px กัน iOS zoom เข้าช่องพิมพ์ */
+  font-size: 1rem; /* ตัวอักษรอย่างน้อย 16px กัน iOS ซูมเข้าตอนแตะช่องพิมพ์ */
 }
 input.invalid { border-color: var(--danger); }
 input:focus-visible,
