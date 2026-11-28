@@ -67,6 +67,12 @@ def main():
     check("ค่าเดียวกันไม่ว่าจะอีก 2 หรือ 1 ชม. -> dedup ไม่ส่งซ้ำ", iv(False, True) == iv(False, True))
     check("เกินอยู่แล้วตอนนี้ -> ไม่ส่ง imminent (threshold ครอบคลุม)", iv(True, True) is None)
 
+    # CHANGELOG 281: imminent ซ้ำกับ threshold ที่เพิ่งส่งครั้งแรกในรอบเดียวกัน
+    ir = app._imminent_redundant
+    check("threshold เพิ่งเริ่มรอบนี้ -> imminent ซ้ำ", ir(None, "active") is True)
+    check("threshold ส่งไปตั้งแต่รอบก่อน -> imminent ไม่ซ้ำ (ส่งได้)", ir("active", "active") is False)
+    check("ไม่มี threshold -> imminent ไม่ซ้ำ", ir(None, None) is False)
+
     print()
     print("ALL TESTS PASSED" if all(results) else f"SOME TESTS FAILED ({results.count(False)}/{len(results)})")
     sys.exit(0 if all(results) else 1)

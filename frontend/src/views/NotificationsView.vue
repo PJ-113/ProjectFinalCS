@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { BellOff } from '@lucide/vue'
 import { authState } from '../auth'
 import { provinceState } from '../provinces'
@@ -8,15 +9,29 @@ import PushPrompt from '../components/PushPrompt.vue'
 import { t, provinceName as provinceLabel } from '../i18n'
 
 
-const watchedProvince = computed(() => authState.user?.home_province || provinceState.selected)
+const route = useRoute()
+
+// ?province= มาจากลิงก์ของ Web Push (push_click_url ใน app.py) กด push ของจังหวัดไหนต้องเห็นประวัติจังหวัดนั้น
+// ไม่ใช่จังหวัดหลักหรือจังหวัดที่ดูค้างไว้ ถ้าไม่มี query (เข้าหน้านี้เอง) ทำแบบเดิม
+// ค่าที่ไม่ใช่รูปแบบ slug ไม่เอา (backend ก็ตอบ 400 อยู่แล้ว แต่กันค่าแปลกไว้ตั้งแต่ตรงนี้)
+const queryProvince = computed(() => {
+  const p = route.query.province
+  return typeof p === 'string' && /^[a-z]+$/.test(p) ? p : null
+})
+
+const watchedProvince = computed(
+  () => queryProvince.value || authState.user?.home_province || provinceState.selected,
+)
 
 onMounted(() => fetchNotificationHistory(50, watchedProvince.value))
+// เปิดหน้านี้ค้างไว้แล้วกด push ของจังหวัดอื่น หรือ home_province โหลดเสร็จทีหลัง ให้โหลดใหม่
+watch(watchedProvince, (p, old) => { if (p !== old) fetchNotificationHistory(50, p) })
 
 const provinceName = computed(
   () => provinceLabel(provinceState.list.find((p) => p.province_en === watchedProvince.value)),
 )
 
-// คำนวณ summary/timeLabel ล่วงหน้าต่อ item
+// คิด summary/timeLabel ไว้ก่อนต่อ item
 const items = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
@@ -69,7 +84,7 @@ const items = computed(() =>
 </template>
 
 <style scoped>
-/* โทเคนสีธีมมาจาก :root ใน main.css (ใช้ชุดเดียวกับหน้าพยากรณ์/แผนที่) */
+/* สีธีมมาจาก :root ใน main.css (ชุดเดียวกับหน้าอื่น) */
 .notifications-page {
   min-height: 100vh;
   padding: var(--app-top-offset) 16px calc(var(--app-bottom-offset) + 24px);

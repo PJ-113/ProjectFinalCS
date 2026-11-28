@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 
-// รายชื่อ 20 จังหวัดภาคอีสาน (17 เทรน + 3 zero-shot) มาจาก /api/provinces
-// จังหวัดที่เลือกไว้เก็บผ่าน localStorage อย่างเดียว
+// รายชื่อ 20 จังหวัดภาคอีสาน (เทรน 17 + zero-shot 3) จาก /api/provinces
+// จังหวัดที่เลือกไว้เก็บใน localStorage อย่างเดียว
 const STORAGE_KEY = 'pm25_selected_province'
 const DEFAULT_PROVINCE = 'khonkaen'
 
@@ -26,7 +26,7 @@ export async function fetchProvinces() {
     if (!res.ok) throw new Error(`Server error (${res.status})`)
     const data = await res.json()
     provinceState.list = data
-    // ถ้าจังหวัดที่เคยเลือกไว้ (localStorage) ไม่อยู่ใน registry แล้วด้วยเหตุผลใดก็ตาม กลับไป default
+    // จังหวัดที่เคยเลือกไว้ไม่อยู่ในรายชื่อแล้ว กลับไปใช้ค่าเริ่มต้น
     if (!data.some((p) => p.province_en === provinceState.selected)) {
       selectProvince(DEFAULT_PROVINCE)
     }

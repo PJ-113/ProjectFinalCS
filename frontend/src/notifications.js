@@ -2,7 +2,7 @@ import { reactive } from 'vue'
 import { provinceState } from './provinces'
 import { t, isEn, clock } from './i18n'
 
-// สถานะแจ้งเตือนที่ใช้ร่วมกันระหว่าง AppHeader (กระดิ่ง) และ ForecastView (การ์ด/แบนเนอร์เตือน)
+// สถานะการแจ้งเตือนที่ใช้ร่วมกันระหว่างกระดิ่ง (AppHeader) กับการ์ดและแบนเนอร์เตือนในหน้าพยากรณ์
 export const notificationState = reactive({
   status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   highPollutionRisk: false,
@@ -11,17 +11,19 @@ export const notificationState = reactive({
   fallbackHorizons: [],
   currentPm25: null,
   currentStatus: '',
-  // ข้อ 2 "ใกล้ถึงช่วงเสี่ยงแล้ว"
+  // ใกล้ถึงช่วงเสี่ยงแล้ว
   riskImminent: false,
   minRiskHorizon: null,
   minRiskHorizonPm25: null,
   minRiskHorizonDisplayTime: null,
-  // คำเตือนฝุ่นสูงแบบรวม (risk_alert_for() ใน app.py, CHANGELOG 272) — null = ไม่เสี่ยง
+  // คำเตือนฝุ่นสูงแบบรวม (risk_alert_for() ใน app.py) null = ไม่เสี่ยง
   riskAlert: null,
-  // ข้อ 3 "แนวโน้มฝุ่นจะดีขึ้น"
+  // ระดับฝุ่นเปลี่ยนในรอบล่าสุด null = ไม่เปลี่ยน
+  transition: null,
+  // แนวโน้มฝุ่นจะดีขึ้น
   trendDirection: null,
   trendPeriod: null,
-  // ข้อ 4 "สถานีเงียบนานผิดปกติ" — ตั้งเฉพาะใน fetchHomeProvinceStatus() เท่านั้น (ดูคอมเมนต์ที่นั่น)
+  // สถานีเงียบนานผิดปกติ ตั้งค่าเฉพาะใน fetchHomeProvinceStatus() (ดูเหตุผลที่นั่น)
   dataStale: null,
   staleHours: null,
 })
@@ -32,16 +34,16 @@ const WARNING_ADVICE_BY_RISK_GROUP = {
   มีโรคประจำตัว: 'ผู้มีโรคประจำตัวทางเดินหายใจควรหลีกเลี่ยงกิจกรรมกลางแจ้งและเตรียมอุปกรณ์ป้องกัน',
 }
 
-// คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นคำเตือน ("{who} ควรระวังฝุ่นตอนนี้") — ตรงกับ _RISK_WHO_TH ใน app.py
+// คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นคำเตือน ("{who} ควรระวังฝุ่นตอนนี้") ต้องตรงกับ _RISK_WHO_TH ใน app.py
 const RISK_WHO = { ทั่วไป: 'ทุกคน', 'เด็ก-ผู้สูงอายุ': 'เด็กและผู้สูงอายุ', มีโรคประจำตัว: 'ผู้มีโรคประจำตัว' }
 
-// หมายเหตุข้อจำกัดของโมเดล — โชว์ใต้คำเตือนฝุ่นสูงเท่านั้น (แบนเนอร์หน้าแรก + กระดิ่ง, ไม่ใส่ใน push)
+// หมายเหตุเรื่องข้อจำกัดของโมเดล แสดงใต้คำเตือนฝุ่นสูงเท่านั้น (แบนเนอร์หน้าแรกกับกระดิ่ง ไม่ใส่ใน push)
 export const RISK_ALERT_NOTE = 'ช่วงฝุ่นสูง ค่าพยากรณ์อาจต่ำกว่าความจริงเล็กน้อย'
 
-// คำเตือนฝุ่นสูงแบบรวม (CHANGELOG 272) แทน buildWarningMessage + buildImminentRiskMessage ที่เคยขึ้นคู่กัน
-// — บอกว่า "ใครควรระวัง" และ "ถึงเมื่อไหร่" ไม่ใช้คำว่า "เกณฑ์" (ชวนสับสนกับป้ายระดับมาตรฐาน)
-// หัวข้อ "{กลุ่ม} ควรระวังฝุ่นตอนนี้" ผู้ใช้เลือก (CHANGELOG 273) แทน "ฝุ่นตอนนี้สูงเกินไปสำหรับ…" ที่อ่านแล้วเป็นสำนวนแปล
-// alert = risk_alert จาก /api/forecast หรือ /api/notifications/status; คืน { title, sub }
+// คำเตือนฝุ่นสูงแบบรวม แทน buildWarningMessage กับ buildImminentRiskMessage ที่เคยขึ้นคู่กัน
+// บอกว่าใครควรระวังและถึงเมื่อไหร่ ไม่ใช้คำว่า "เกณฑ์" เพราะจะสับสนกับป้ายระดับมาตรฐาน
+// หัวข้อ "{กลุ่ม} ควรระวังฝุ่นตอนนี้" ผู้ใช้เลือกเอง แทน "ฝุ่นตอนนี้สูงเกินไปสำหรับ…" ที่อ่านแล้วเหมือนแปลมา
+// alert คือ risk_alert จาก /api/forecast หรือ /api/notifications/status คืนค่า { title, sub }
 // ต้องตรงกับ risk_alert_text_th() ใน app.py (ข้อความ Web Push)
 export function buildRiskAlert(alert, riskGroup) {
   const who = t(RISK_WHO[riskGroup] || RISK_WHO['ทั่วไป'])
@@ -59,21 +61,21 @@ export function buildRiskAlert(alert, riskGroup) {
   return { title, sub }
 }
 
-// ใช้ใน ForecastView (หน้าเก่า ไม่อยู่ใน nav แล้ว) — หน้าแรก/กระดิ่งเปลี่ยนไปใช้ buildRiskAlert แล้ว
+// ใช้ใน ForecastView (หน้าเก่า ไม่อยู่ในเมนูแล้ว) หน้าแรกกับกระดิ่งเปลี่ยนไปใช้ buildRiskAlert แล้ว
 export function buildWarningMessage(riskGroup) {
   const advice = WARNING_ADVICE_BY_RISK_GROUP[riskGroup] || WARNING_ADVICE_BY_RISK_GROUP['ทั่วไป']
   return t('ช่วงนี้ PM2.5 อยู่ในระดับสูง ค่าพยากรณ์อาจต่ำกว่าความจริงเล็กน้อยในช่วงมลพิษสูง {advice}', { advice: t(advice) })
 }
 
-// ข้อ 1 "ระดับเปลี่ยนสถานะ" — transition: { from_level, to_level, from_pm25, to_pm25, direction, levels_moved }
-// จาก backend (risk_group-independent จึงไม่ต้องมี dict ต่อ risk_group แบบ buildWarningMessage)
-// โทน "สรุปนำหน้า" — ขึ้นต้นด้วยทิศทาง/ขนาดการเปลี่ยนเป็นภาษาพูดก่อน (แย่ลง/ดีขึ้น, เล็กน้อย/มาก ตาม
-// levels_moved) ตามด้วย "จาก X เป็น Y" แบบสั้น — เก็บค่า PM2.5 แค่ตัวล่าสุด (to_pm25) ไม่ใส่ from_pm25 ด้วย
-// เพราะข้อความยาวเกินไปจนตัดบรรทัดดูไม่สวย (ผู้ใช้เลือกตัดค่าก่อนหน้าออกแทนการเปลี่ยนวิธีตัดบรรทัด)
+// ระดับฝุ่นเปลี่ยน: transition คือ { from_level, to_level, from_pm25, to_pm25, direction, levels_moved }
+// จาก backend ไม่ขึ้นกับกลุ่มเสี่ยง จึงไม่ต้องมีข้อความแยกต่อกลุ่มแบบ buildWarningMessage
+// ขึ้นต้นด้วยสรุปเป็นภาษาพูดก่อน (แย่ลง/ดีขึ้น เล็กน้อย/มาก ตาม levels_moved) แล้วตามด้วย "จาก X เป็น Y"
+// ใส่แค่ค่า PM2.5 ล่าสุด (to_pm25) ไม่ใส่ from_pm25 เพราะข้อความยาวจนตัดบรรทัดไม่สวย
+// (ผู้ใช้เลือกตัดค่าก่อนหน้าออก แทนการเปลี่ยนวิธีตัดบรรทัด)
 export function buildLevelTransitionMessage(transition) {
   const directionWord = transition.direction === 'worse' ? 'แย่ลง' : 'ดีขึ้น'
   const magnitude = transition.levels_moved >= 2 ? 'มาก' : 'เล็กน้อย'
-  // แปลทั้งวลีหัว ("อากาศแย่ลงมาก" ฯลฯ 4 แบบ) แทนการแปลทีละคำ เพราะลำดับคำไทย/อังกฤษไม่เหมือนกัน
+  // แปลทั้งวลีหัว ("อากาศแย่ลงมาก" และอีก 3 แบบ) ไม่แปลทีละคำ เพราะไทยกับอังกฤษเรียงคำไม่เหมือนกัน
   return t('{head} จาก "{from}" เป็น "{to}" ({pm} µg/m³)', {
     head: t(`อากาศ${directionWord}${magnitude}`),
     from: t(transition.from_level),
@@ -82,11 +84,11 @@ export function buildLevelTransitionMessage(transition) {
   })
 }
 
-// ข้อ 2 "ใกล้ถึงช่วงเสี่ยงแล้ว" — โทนกระชับ ตรงประเด็น ไม่มีคำแนะนำ/อีโมจิ (ตัดสินใจแล้ว ต่างจาก 3 แบบอื่น)
-// item: ต้องมี min_risk_horizon, min_risk_horizon_pm25, min_risk_horizon_display_time (backend คำนวณเวลาให้
-// ตรงกับที่กราฟพยากรณ์หลักโชว์ไว้แล้ว ไม่ต้องคำนวณ horizon->เวลาซ้ำฝั่ง frontend) ใช้ได้ทั้งจาก notificationState
-// (fetchForecast()/fetchHomeProvinceStatus()) และจาก item หนึ่งใน notificationHistory.items เพราะมี field ชุดนี้
-// เหมือนกันทุกแหล่ง
+// ใกล้ถึงช่วงเสี่ยงแล้ว: เขียนสั้น ตรงประเด็น ไม่มีคำแนะนำหรืออีโมจิ (ตั้งใจให้ต่างจาก 3 แบบอื่น)
+// item ต้องมี min_risk_horizon, min_risk_horizon_pm25 และ min_risk_horizon_display_time
+// backend คิดเวลาให้ตรงกับกราฟหลักไว้แล้ว ฝั่งนี้ไม่ต้องแปลง horizon เป็นเวลาเอง
+// ใช้ได้ทั้งกับ notificationState (fetchForecast()/fetchHomeProvinceStatus()) และ item ใน notificationHistory.items
+// เพราะมี field ชุดนี้เหมือนกัน
 export function buildImminentRiskMessage(item) {
   return t('ฝุ่นจะเกินเกณฑ์ {time} น. (อีก {h} ชม.) คาดการณ์ {pm} µg/m³', {
     time: item.min_risk_horizon_display_time,
@@ -95,20 +97,20 @@ export function buildImminentRiskMessage(item) {
   })
 }
 
-// ข้อ 3 "แนวโน้มฝุ่นจะดีขึ้น" (ข่าวดี) — เรียกเฉพาะตอน trend_direction === "down" เท่านั้น
+// แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) เรียกเฉพาะตอน trend_direction === "down"
 export function buildImprovingTrendMessage(trendPeriod) {
   return t('แนวโน้มช่วง{period}ฝุ่นจะลดลง', { period: t(trendPeriod) })
 }
 
-// ข้อ 4 "สถานีเงียบนานผิดปกติ"
+// สถานีเงียบนานผิดปกติ
 export function buildStationSilenceMessage(staleHours) {
   return t('ไม่มีข้อมูลสถานีใหม่มา {n} ชั่วโมงแล้ว', { n: Math.round(staleHours) })
 }
 
 let _fetchPromise = null
 
-// /api/forecast ทำงานหนัก (เรียก API ภายนอก + inference 3 โมเดล + บางครั้งเรียก Gemini) —
-// dedup ด้วย promise cache กันการยิงซ้ำซ้อนตอน AppHeader และ ForecastView mount พร้อมกัน
+// /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล บางทีก็เรียก Gemini)
+// จึงเก็บ promise ไว้ใช้ร่วมกัน กันยิงซ้ำตอน AppHeader กับหน้าพยากรณ์ mount พร้อมกัน
 export async function fetchForecast() {
   if (_fetchPromise) return _fetchPromise
   notificationState.status = 'loading'
@@ -117,7 +119,7 @@ export async function fetchForecast() {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
       const err = new Error(body.error || `Server error (${res.status})`)
-      err.dataUnavailable = Boolean(body.data_unavailable) // 503: สถานีของจังหวัดนี้ไม่มีข้อมูลเลย (ไม่ใช่ server พัง)
+      err.dataUnavailable = Boolean(body.data_unavailable) // 503 = สถานีของจังหวัดนี้ไม่มีข้อมูลเลย ไม่ใช่ server พัง
       throw err
     }
     const data = await res.json()
@@ -129,6 +131,7 @@ export async function fetchForecast() {
     notificationState.currentStatus = data.current?.status ?? ''
     notificationState.riskImminent = data.risk_imminent || false
     notificationState.riskAlert = data.risk_alert ?? null
+    notificationState.transition = data.transition ?? null
     notificationState.minRiskHorizon = data.min_risk_horizon ?? null
     notificationState.minRiskHorizonPm25 = data.min_risk_horizon_pm25 ?? null
     notificationState.minRiskHorizonDisplayTime = data.min_risk_horizon_display_time ?? null
@@ -147,9 +150,9 @@ export async function fetchForecast() {
   }
 }
 
-// ดึงค่า PM2.5 ล่าสุดของจังหวัดเดียวเท่านั้น (ไม่ผ่าน feature engineering/model inference/log)
-// ใช้สำหรับ poll รีเฟรชการ์ด "ปัจจุบัน" เป็นระยะ ไม่ throw และไม่แตะ notificationState
-// คืน null เงียบๆ เมื่อพลาด ให้ caller (ForecastView) ตัดสินใจเองว่าจะทำอะไรต่อ
+// ดึงแค่ค่า PM2.5 ล่าสุดของจังหวัดเดียว (ไม่สร้าง feature ไม่รันโมเดล ไม่ลง log)
+// ใช้ตอนรีเฟรชการ์ด "ตอนนี้" เป็นระยะ ไม่ throw และไม่แตะ notificationState
+// ถ้าพลาดคืน null เงียบๆ ให้ผู้เรียกตัดสินใจเองว่าจะทำอะไรต่อ
 export async function fetchCurrentPm25(province) {
   try {
     const res = await fetch(`/api/current_pm25?province=${province}`)
@@ -160,9 +163,9 @@ export async function fetchCurrentPm25(province) {
   }
 }
 
-// เหมือน fetchForecast() แต่สำหรับ "จังหวัดหลัก" ของ user (home_province) ใช้
-// /api/notifications/status ซึ่งอ่านจาก notification_log/prediction_log ล่าสุด
-// ไม่เรียก live API/inference ซ้ำ และไม่คืนค่าพยากรณ์ 24 ชม.เต็มแบบหน้า "/"
+// เหมือน fetchForecast() แต่ใช้กับจังหวัดหลักของผู้ใช้ (home_province) ผ่าน /api/notifications/status
+// ซึ่งอ่านจาก notification_log/prediction_log ล่าสุด ไม่เรียก API สดหรือรันโมเดลซ้ำ
+// และไม่ได้ค่าพยากรณ์ 24 ชม. ครบแบบหน้าแรก
 export async function fetchHomeProvinceStatus(province) {
   notificationState.status = 'loading'
   try {
@@ -180,13 +183,14 @@ export async function fetchHomeProvinceStatus(province) {
     notificationState.currentStatus = data.current_status || ''
     notificationState.riskImminent = data.risk_imminent || false
     notificationState.riskAlert = data.risk_alert ?? null
+    notificationState.transition = data.transition ?? null
     notificationState.minRiskHorizon = data.min_risk_horizon ?? null
     notificationState.minRiskHorizonPm25 = data.min_risk_horizon_pm25 ?? null
     notificationState.minRiskHorizonDisplayTime = data.min_risk_horizon_display_time ?? null
     notificationState.trendDirection = data.trend_direction ?? null
     notificationState.trendPeriod = data.trend_period ?? null
-    // ข้อ 4 "สถานีเงียบนานผิดปกติ" — ตั้งเฉพาะที่นี่เท่านั้น ไม่ใช่ใน fetchForecast() เพราะ /api/forecast เป็น
-    // live call ที่ไม่คืนค่าเงียบแบบนี้อยู่แล้ว (มี data_quality.target_stale ของตัวเองแยกต่างหากใน DashboardMap.vue)
+    // สถานีเงียบนานผิดปกติ ตั้งค่าที่นี่ที่เดียว ไม่ใช่ใน fetchForecast() เพราะ /api/forecast ไม่ได้ส่งค่านี้มา
+    // (หน้าแรกใช้ data_quality.target_stale ของตัวเองใน DashboardMap.vue)
     notificationState.dataStale = data.data_stale ?? null
     notificationState.staleHours = data.stale_hours ?? null
     notificationState.status = 'ready'
@@ -197,13 +201,13 @@ export async function fetchHomeProvinceStatus(province) {
   }
 }
 
-// ประวัติการแจ้งเตือน — endpoint แยกจาก /api/forecast ดึงตอนเปิด dropdown/เข้าหน้า /notifications เท่านั้น
+// ประวัติการแจ้งเตือน ใช้ endpoint แยกจาก /api/forecast และดึงตอนเปิด dropdown หรือเข้าหน้า /notifications เท่านั้น
 export const notificationHistory = reactive({
   status: 'idle', // 'idle' | 'loading' | 'ready' | 'error'
   items: [],
 })
 
-// "YYYY-MM-DD HH:MM" (เวลาไทยจาก backend, recorded_at_th) -> Date local ล้วนๆ ไม่ยุ่ง timezone
+// "YYYY-MM-DD HH:MM" (เวลาไทยจาก backend, recorded_at_th) แปลงเป็น Date ตามเวลาเครื่อง ไม่ยุ่งกับ timezone
 function parseThaiDateTime(str) {
   const [datePart, timePart] = str.split(' ')
   const [y, m, d] = datePart.split('-').map(Number)
@@ -223,8 +227,8 @@ function formatHM(date) {
   return isEn() ? `${hh}:${mm}` : `${hh}:${mm} น.`
 }
 
-// หัวการ์ดประวัติ: "2026-09-23 21:00" (ดิบจาก backend) -> "วันนี้ 21:00 น." / "เมื่อวาน ..." / "23 ก.ย. ..."
-// เทียบกับวันที่ปัจจุบันของเบราว์เซอร์ผู้ใช้
+// หัวการ์ดประวัติ: "2026-09-23 21:00" จาก backend แปลงเป็น "วันนี้ 21:00 น." / "เมื่อวาน ..." / "23 ก.ย. ..."
+// เทียบกับวันที่ปัจจุบันของเบราว์เซอร์
 export function formatCardTime(str) {
   const d = parseThaiDateTime(str)
   const now = new Date()
@@ -236,7 +240,7 @@ export function formatCardTime(str) {
   return `${d.getDate()} ${months[d.getMonth()]} ${formatHM(d)}`
 }
 
-// จัดกลุ่ม horizon ที่ติดกันเป็นช่วงเดียว (เช่น [1,2,3,7,8] -> [[1,3],[7,8]])
+// รวม horizon ที่ติดกันเป็นช่วงเดียว เช่น [1,2,3,7,8] -> [[1,3],[7,8]]
 function groupConsecutive(horizons) {
   const groups = []
   let start = horizons[0]
@@ -254,14 +258,14 @@ function groupConsecutive(horizons) {
   return groups
 }
 
-// horizon (1-24) -> เวลานาฬิกาจริง เทียบจาก base (เวลาที่บันทึก snapshot) — แยกออกมาจาก formatRange() เดิม
-// เพื่อใช้ร่วมกับ buildImminentRiskMessage() ที่ต้องการแค่เวลาจุดเดียว ไม่ใช่ช่วง "start – end"
+// horizon (1-24) -> เวลานาฬิกา นับจาก base (เวลาที่บันทึก snapshot)
+// แยกออกมาจาก formatRange() เพื่อให้ buildImminentRiskMessage() ที่อยากได้เวลาจุดเดียวใช้ด้วย
 function horizonToClockTime(base, h) {
   return new Date(base.getTime() + h * 3600000)
 }
 
-// ติดป้าย "พรุ่งนี้" แค่ตอนวันเปลี่ยนจริง แค่จุดเดียวต่อช่วง
-// horizon สูงสุด 24 ข้ามได้แค่ 1 วัน ไม่ต้องรองรับ "มะรืนนี้"
+// ติดป้าย "พรุ่งนี้" เฉพาะจุดที่ข้ามวันจริง ช่วงละจุดเดียว
+// horizon มากสุด 24 ข้ามได้แค่วันเดียว ไม่ต้องมี "มะรืนนี้"
 function formatRange(base, start, end) {
   const startDate = horizonToClockTime(base, start)
   const startLabel = startDate.toDateString() === base.toDateString() ? '' : t('พรุ่งนี้') + ' '
@@ -271,21 +275,21 @@ function formatRange(base, start, end) {
   return `${startLabel}${formatHM(startDate)} – ${endLabel}${formatHM(endDate)}`
 }
 
-// สรุป 1 รายการประวัติเป็น { headline, ranges, note } ให้ template render เป็นหัวข้อ + chip แยกใบ
-// ใช้ร่วมกันทั้ง dropdown ใน AppHeader และหน้า /notifications เต็ม
+// สรุปประวัติหนึ่งรายการเป็น { headline, ranges, note } ให้ template แสดงเป็นหัวข้อกับ chip
+// ใช้ทั้ง dropdown ใน AppHeader และหน้า /notifications
 export function summarizeHistoryItem(item) {
   let headline = ''
   let ranges = []
-  // เดิมแถวที่เข้ามาถึงนี่ได้มีแค่ 2 เหตุผล (เสี่ยงตอนนี้/เสี่ยงบางช่วง) เดาได้จาก risk_horizons อย่างเดียว —
-  // ตอนนี้ api_notifications() ส่งแถวที่ "ระดับเปลี่ยน" หรือ "แนวโน้มดีขึ้น" มาด้วยแม้ไม่เสี่ยงเลยก็ตาม ต้องเช็ค
-  // current_at_risk ตรงๆ แทนการเดาจาก risk_horizons ว่างหรือไม่ว่าง
+  // เดิมแถวที่มาถึงตรงนี้มีแค่ 2 แบบ (เสี่ยงตอนนี้/เสี่ยงบางช่วง) ดูจาก risk_horizons อย่างเดียวก็รู้
+  // ตอนนี้ api_notifications() ส่งแถวที่ระดับเปลี่ยนหรือแนวโน้มดีขึ้นมาด้วยแม้จะไม่เสี่ยง
+  // จึงต้องเช็ค current_at_risk ตรงๆ แทนการดูว่า risk_horizons ว่างไหม
   if (item.risk_horizons.length === 24) {
     headline = t('คาดว่า PM2.5 จะอยู่ในระดับสูงตลอด 24 ชั่วโมงข้างหน้า')
   } else if (item.risk_horizons.length > 0) {
     const base = parseThaiDateTime(item.recorded_at_th)
     ranges = groupConsecutive(item.risk_horizons).map(([start, end]) => formatRange(base, start, end))
-    // {n} = จำนวนป้ายช่วงเวลา (ชั่วโมงที่ติดกันรวมเป็น 1 ช่วง) ไม่ใช่จำนวนชั่วโมง — เดิมนับชั่วโมงทำให้หัวข้อ
-    // บอก "12 ช่วงเวลา" แต่มีป้ายแค่ 3 ใบ (CHANGELOG 276)
+    // {n} คือจำนวนป้ายช่วงเวลา (ชั่วโมงที่ติดกันนับเป็น 1 ช่วง) ไม่ใช่จำนวนชั่วโมง
+    // เดิมนับชั่วโมง หัวข้อเลยบอก "12 ช่วงเวลา" แต่มีป้ายแค่ 3 ใบ
     headline = t('ควรระวังฝุ่น {n} ช่วงเวลาในอีก 24 ชม. ข้างหน้า', { n: ranges.length })
   } else if (item.current_at_risk) {
     headline = t('PM2.5 ปัจจุบันสูง ({pm} µg/m³)', { pm: item.latest_pm25 })
@@ -294,11 +298,11 @@ export function summarizeHistoryItem(item) {
   } else if (item.trend_direction === 'down') {
     headline = buildImprovingTrendMessage(item.trend_period)
   } else {
-    headline = `PM2.5 ${item.latest_pm25} µg/m³ ` // เผื่อไว้ ปกติไม่ควรมาถึงบรรทัดนี้เพราะ backend กรองมาแล้ว
+    headline = `PM2.5 ${item.latest_pm25} µg/m³ ` // กันไว้เฉยๆ ปกติไม่ควรมาถึงตรงนี้ เพราะ backend กรองมาแล้ว
   }
   const note = item.fallback_horizons.length > 0 ? t('บางช่วงข้อมูลไม่ครบ ใช้ค่าพยากรณ์ชั่วคราวแทน') : null
-  // ข้อ 1/3 อาจเกิดร่วมกับเหตุผลหลักอื่นได้พร้อมกันในแถวเดียว (เช่น เสี่ยงจริง + ระดับเปลี่ยนพร้อมกัน) — ถ้า
-  // headline หลักไม่ได้ใช้ข้อความนี้ไปแล้ว ให้โชว์เป็น field เสริมแยกต่างหาก ไม่ทับ/ไม่ซ้ำ headline
+  // ระดับเปลี่ยนหรือแนวโน้มดีขึ้นอาจเกิดพร้อมเหตุผลหลักอื่นในแถวเดียวกัน (เช่นเสี่ยงจริงและระดับเปลี่ยนด้วย)
+  // ถ้า headline ไม่ได้ใช้ข้อความนี้ไปแล้ว ให้แสดงเป็น field เสริม ไม่ทับและไม่ซ้ำ headline
   const transitionNote = item.transition && headline !== buildLevelTransitionMessage(item.transition)
     ? buildLevelTransitionMessage(item.transition) : null
   const goodNews = item.trend_direction === 'down' && headline !== buildImprovingTrendMessage(item.trend_period)
@@ -307,8 +311,7 @@ export function summarizeHistoryItem(item) {
 }
 
 // true = ใช้ข้อมูลตัวอย่างแทนประวัติจริงจาก /api/notifications
-// กระทบทั้ง dropdown กระดิ่งใน AppHeader.vue และหน้า /notifications เพราะทั้งคู่อ่านจาก
-// notificationHistory.items ตัวเดียวกัน
+// มีผลทั้ง dropdown กระดิ่งใน AppHeader.vue และหน้า /notifications เพราะอ่านจาก notificationHistory.items ตัวเดียวกัน
 const SAMPLE_NOTIFICATION_HISTORY = false
 
 function hoursAgo(h) {
@@ -325,9 +328,9 @@ function fmtThaiDateTime(date) {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}`
 }
 
-// รูปแบบเดียวกับที่ /api/notifications ส่งจริง (recorded_at_th/latest_pm25/risk_horizons/
-// fallback_horizons) ครอบคลุมทุกเคสที่ summarizeHistoryItem() แตกกิ่งจริง (เสี่ยงตลอด 24 ชม.,
-// เสี่ยงบางช่วง, ฝุ่นสูง ณ ตอนนั้น, ข้อมูลไม่ครบ/ใช้ค่าพยากรณ์ชั่วคราว)
+// รูปแบบเดียวกับที่ /api/notifications ส่งจริง (recorded_at_th/latest_pm25/risk_horizons/fallback_horizons)
+// ครอบคลุมทุกกรณีที่ summarizeHistoryItem() แยกไว้ (เสี่ยงตลอด 24 ชม., เสี่ยงบางช่วง, ฝุ่นสูงตอนนั้น,
+// ข้อมูลไม่ครบ/ใช้ค่าพยากรณ์ชั่วคราว)
 function sampleHistoryItems() {
   return [
     { recorded_at_th: fmtThaiDateTime(hoursAgo(2)), latest_pm25: 45.2, risk_horizons: Array.from({ length: 24 }, (_, i) => i + 1), fallback_horizons: [] },
@@ -337,8 +340,8 @@ function sampleHistoryItems() {
   ]
 }
 
-// province: ไม่ส่งมา = ใช้ provinceState.selected (guest/ยังไม่ตั้งจังหวัดหลัก) ส่งมาเพื่อให้ตรงกับ
-// จังหวัดที่กระดิ่ง (badge สถานะ) กำลังเฝ้าอยู่จริง เวลามี home_province (AppHeader.vue)
+// province: ไม่ส่งมาจะใช้ provinceState.selected (guest หรือยังไม่ตั้งจังหวัดหลัก)
+// ส่งมาเพื่อให้ตรงกับจังหวัดที่กระดิ่งเฝ้าอยู่จริงตอนมี home_province (AppHeader.vue)
 export async function fetchNotificationHistory(limit = 5, province = provinceState.selected) {
   if (SAMPLE_NOTIFICATION_HISTORY) {
     notificationHistory.items = sampleHistoryItems().slice(0, limit)
@@ -362,7 +365,7 @@ export async function fetchNotificationHistory(limit = 5, province = provinceSta
 
 // ===== Web Push =====
 
-// VAPID public key เป็น base64url — PushManager.subscribe() ต้องการ Uint8Array ไม่ใช่ string ตรงๆ
+// VAPID public key เป็น base64url แต่ PushManager.subscribe() ต้องการ Uint8Array
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4)
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/')
@@ -370,8 +373,8 @@ function urlBase64ToUint8Array(base64String) {
   return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)))
 }
 
-// รอ service worker active แบบมี timeout — `serviceWorker.ready` เฉยๆค้างตลอดกาลถ้าไม่มี service worker
-// ถูก register เลย (เช่น `npm run dev` ที่ไม่เปิด devOptions) ไม่งั้นปุ่ม "เปิด/ปิดการแจ้งเตือน" จะหมุนค้างไม่จบ
+// รอ service worker พร้อมแบบมี timeout เพราะ `serviceWorker.ready` จะค้างไปตลอดถ้าไม่มี service worker
+// (เช่นตอน `npm run dev`) ไม่งั้นปุ่มเปิด/ปิดการแจ้งเตือนจะหมุนค้าง
 function waitForServiceWorker(timeoutMs = 5000) {
   return Promise.race([
     navigator.serviceWorker.ready,
@@ -379,8 +382,8 @@ function waitForServiceWorker(timeoutMs = 5000) {
   ])
 }
 
-// สมัครรับ push ของ province นี้ — คืน subscription ที่สมัครสำเร็จ หรือ throw ถ้าพลาด (ให้ caller
-// จัดการ error ของตัวเอง เช่น โชว์ข้อความใน PushPrompt.vue)
+// สมัครรับ push ของจังหวัดนี้ คืน subscription ถ้าสำเร็จ ถ้าพลาดจะ throw
+// ให้ผู้เรียกจัดการเอง เช่นแสดงข้อความใน PushPrompt.vue
 export async function subscribeToPush(province) {
   const registration = await waitForServiceWorker()
   let subscription = await registration.pushManager.getSubscription()
@@ -404,7 +407,7 @@ export async function subscribeToPush(province) {
   return subscription
 }
 
-// ยกเลิกรับ push — ยกเลิกทั้งฝั่ง browser (pushManager.unsubscribe) และฝั่ง backend (ลบแถว DB)
+// ยกเลิกรับ push ทั้งฝั่งเบราว์เซอร์ (pushManager.unsubscribe) และฝั่ง backend (ลบแถวใน DB)
 export async function unsubscribeFromPush() {
   const registration = await waitForServiceWorker()
   const subscription = await registration.pushManager.getSubscription()
@@ -418,17 +421,32 @@ export async function unsubscribeFromPush() {
   })
 }
 
-// เช็คว่ามี subscription อยู่แล้วหรือยัง — ใช้ตอน mount ของ PushPrompt.vue เพื่อตัดสินใจว่าจะโชว์ปุ่ม
-// "เปิดการแจ้งเตือน" หรือ "ปิดการแจ้งเตือน"
+// เช็คว่าสมัครไว้แล้วหรือยัง ใช้ตอน PushPrompt.vue mount เพื่อเลือกว่าจะแสดงปุ่มเปิดหรือปิดการแจ้งเตือน
 //
-// ใช้ getRegistration() ไม่ใช่ `serviceWorker.ready` — `.ready` resolve ก็ต่อเมื่อมี service worker
-// active อยู่จริงเท่านั้น ถ้าไม่เคย register เลย (เช่นตอนรันด้วย `npm run dev` ซึ่งไม่เปิด devOptions ของ
-// vite-plugin-pwa — ดู CHANGELOG ตอนเอา devOptions ออก) promise จะค้างไปตลอดกาล ไม่ reject ด้วย ทำให้
-// PushPrompt.vue ค้างที่ status 'checking' และการ์ดทั้งใบไม่โผล่ขึ้นมาเลย getRegistration() resolve ทันที
-// (คืน undefined ถ้ายังไม่มี) จึงไม่ค้างแบบนั้น
+// ใช้ getRegistration() แทน `serviceWorker.ready` เพราะ `.ready` จะ resolve ก็ต่อเมื่อมี service worker ทำงานอยู่
+// ถ้าไม่เคย register เลย (เช่นรัน `npm run dev` ซึ่งไม่ได้เปิด devOptions ของ vite-plugin-pwa)
+// มันจะค้างไปตลอดและไม่ reject ด้วย PushPrompt.vue เลยค้างที่ 'checking' และการ์ดไม่ขึ้น
+// getRegistration() ตอบทันที (undefined ถ้ายังไม่มี) จึงไม่ค้าง
 export async function getExistingPushSubscription() {
   if (!('serviceWorker' in navigator)) return null
   const registration = await navigator.serviceWorker.getRegistration()
   if (!registration) return null
   return registration.pushManager.getSubscription()
+}
+
+// ผูก push ของเครื่องนี้กับผู้ใช้ที่ล็อกอินอยู่ (guest = ไม่ผูก) push จะได้ใช้กลุ่มเสี่ยงเดียวกับในแอป
+// เรียกหลัง login, register, logout และตอนเปิดแอป ไม่ throw เลย เครื่องที่ไม่ได้เปิด push
+// หรือเบราว์เซอร์ไม่รองรับก็แค่ไม่ทำอะไร และต้องไม่ทำให้การล็อกอินพัง
+export async function linkPushToCurrentUser() {
+  try {
+    const subscription = await getExistingPushSubscription()
+    if (!subscription) return
+    await fetch('/api/push/link-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    })
+  } catch {
+    // ไม่มี service worker หรือเน็ตมีปัญหา เปิดแอปครั้งหน้าจะลองใหม่เอง
+  }
 }

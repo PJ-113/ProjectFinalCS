@@ -72,9 +72,9 @@ def main():
     conn = app.get_db_connection()
     cur = conn.cursor()
     if province:
-        cur.execute("SELECT endpoint, p256dh, auth, user_id, province FROM push_subscriptions WHERE province = %s", (province,))
+        cur.execute("SELECT endpoint, p256dh, auth, user_id, province, id FROM push_subscriptions WHERE province = %s", (province,))
     else:
-        cur.execute("SELECT endpoint, p256dh, auth, user_id, province FROM push_subscriptions")
+        cur.execute("SELECT endpoint, p256dh, auth, user_id, province, id FROM push_subscriptions")
     subscriptions = cur.fetchall()
     cur.close()
     conn.close()
@@ -89,7 +89,7 @@ def main():
 
     print(f"พบ {len(subscriptions)} subscription — จะส่ง {len(conditions_to_send)} เงื่อนไข: {conditions_to_send}\n")
 
-    for endpoint, p256dh, auth, user_id, sub_province in subscriptions:
+    for endpoint, p256dh, auth, user_id, sub_province, sub_id in subscriptions:
         risk_group = "ทั่วไป"
         if user_id is not None:
             user = app.get_user_by_id(user_id)
@@ -99,7 +99,13 @@ def main():
         print(f"--- {endpoint[:60]}... (จังหวัด {sub_province}, risk_group={risk_group}) ---")
         for condition in conditions_to_send:
             title, body = build_example_payload(app, condition, risk_group)
-            ok = app.send_push(endpoint, p256dh, auth, title, body, condition)
+            send_info = {}
+            ok = app.send_push(endpoint, p256dh, auth, title, body, condition,
+                               url=app.push_click_url(sub_province), info=send_info)
+            # บันทึกลง push_log ด้วย source="simulate" (CHANGELOG 282) — สรุปสถิติกรองเอาเฉพาะ "scheduler" ได้
+            app.log_push("simulate", sub_province, condition, title, body, ok, subscription_id=sub_id,
+                         user_id=user_id, risk_group=risk_group,
+                         status_code=send_info.get("status_code"), error_type=send_info.get("error_type"))
             status = "ส่งสำเร็จ" if ok else "ส่งไม่สำเร็จ (ดู log ด้านบนถ้ามี — subscription อาจหมดอายุแล้วถูกลบไปแล้ว)"
             print(f"  [{condition}] {status}")
             print(f"    title: {title}")

@@ -1,6 +1,6 @@
-// คำแปลภาษาอังกฤษ — คีย์คือข้อความภาษาไทยตามที่เขียนในโค้ดเป๊ะๆ (ดู i18n.js)
-// ถ้าแก้ข้อความไทยในโค้ด ต้องแก้คีย์ที่นี่ด้วย ไม่งั้นจะแสดงเป็นภาษาไทยในโหมด English
-// (dev mode จะเตือน "[i18n] missing en:" ใน console)
+// คำแปลภาษาอังกฤษ คีย์คือข้อความภาษาไทยที่เขียนในโค้ดตรงตัวทุกตัวอักษร (ดู i18n.js)
+// แก้ข้อความไทยในโค้ดเมื่อไหร่ต้องแก้คีย์ที่นี่ด้วย ไม่งั้นโหมด English จะแสดงเป็นภาษาไทย
+// (ตอน dev จะมีคำเตือน "[i18n] missing en:" ใน console)
 export default {
   // ===== ค่าข้อมูล (แปลตอนแสดงผลด้วย t(value)) =====
   // ระดับคุณภาพอากาศ (มาตรฐาน คพ. 2566)
@@ -96,7 +96,7 @@ export default {
   'PM2.5 ปัจจุบันสูง ({pm} µg/m³)': 'Current PM2.5 is high ({pm} µg/m³)',
   'บางช่วงข้อมูลไม่ครบ ใช้ค่าพยากรณ์ชั่วคราวแทน': 'Some hours had incomplete data; a temporary forecast was used',
 
-  // ===== คำเตือนฝุ่นสูงแบบรวม (buildRiskAlert, CHANGELOG 272) =====
+  // ===== คำเตือนฝุ่นสูงแบบรวม (buildRiskAlert) =====
   'ทุกคน': 'Everyone',
   'เด็กและผู้สูงอายุ': 'Children and older adults',
   'ผู้มีโรคประจำตัว': 'People with chronic illness',
@@ -130,7 +130,7 @@ export default {
   'แล้วเลือก "เพิ่มไปยังหน้าจอโฮม"': 'then choose "Add to Home Screen"',
   'ติดตั้ง': 'Install',
 
-  // ===== เลือกจังหวัด =====
+  // ===== เลือกจังหวัด (ใช้ร่วมกันใน DashboardMap.vue province-chip และ ProvincePickerSheet.vue) =====
   'เลือกจังหวัด': 'Choose province',
   'ค้นหาจังหวัด': 'Search provinces',
   'ไม่พบจังหวัดที่ค้นหา': 'No matching province',
@@ -145,6 +145,8 @@ export default {
   'ระบบดึงสภาพอากาศล่าสุดไม่ได้ จึงใช้ค่าเฉลี่ยตามฤดูกาลของจังหวัดนี้แทน ความแม่นยำอาจลดลงเล็กน้อย': "Couldn't get the latest weather, so this province's seasonal average is used instead. Accuracy may be slightly lower.",
   'ข้อมูลบางช่วงไม่ครบ ระบบจึงใช้ค่าพยากรณ์ชั่วคราว (ความเชื่อมั่นต่ำ)': 'Some hours have incomplete data, so a temporary forecast is used (low confidence)',
   'ที่เวลา {times}': 'at {times}',
+  'ซ่อนรายละเอียด': 'Hide details',
+  '+{n} ข้อควรทราบ': '+{n} more to know',
   'PM2.5 ตอนนี้': 'PM2.5 now',
   'ค่าประมาณ': 'Estimate',
   'อัปเดต {time}': 'Updated {time}',
@@ -156,6 +158,7 @@ export default {
   'ช่วงเวลาที่ฝุ่นต่ำที่สุด': 'Lowest PM2.5 time',
   '24 ชม. ข้างหน้า': 'Next 24 h',
   'สรุปวันนี้ · อัปเดต {time}': "Today's summary · updated {time}",
+  'สรุปวันนี้': "Today's summary",
   'µg/m³ ค่าเฉลี่ยพยากรณ์ 24 ชม.': 'µg/m³ 24-hour forecast average',
   'กำลังเตรียมข้อมูลสำหรับวันนี้': "Preparing today's data",
   'คำแนะนำนี้เป็นข้อมูลประกอบการวางแผนกิจกรรม ไม่ใช่คำวินิจฉัยหรือคำแนะนำทางการแพทย์ ผู้มีโรคประจำตัวควรปฏิบัติตามคำแนะนำของบุคลากรทางการแพทย์': 'This advice is to help plan activities. It is not a medical diagnosis or medical advice. People with health conditions should follow their healthcare provider’s guidance.',
@@ -177,7 +180,7 @@ export default {
   'ซ่อนปัจจัยที่มีผล': 'Hide contributing factors',
   'ดูปัจจัยที่มีผลต่อค่าพยากรณ์นี้': 'See what drives this forecast',
   'กำลังวิเคราะห์ปัจจัย...': 'Analysing factors...',
-  'ชั่วโมงนี้ใช้ค่าคงที่ล่าสุด (Persistence) ไม่มีปัจจัยให้วิเคราะห์': 'This hour uses the latest value as-is (persistence), so there are no factors to analyse',
+  'ชั่วโมงนี้ใช้ค่าคงที่ล่าสุดแทนการพยากรณ์ จึงไม่มีปัจจัยให้วิเคราะห์': 'This hour uses the latest constant value instead of a forecast, so there are no factors to analyse',
   'ปัจจัยที่มีอิทธิพลต่อค่าพยากรณ์นี้มากที่สุด': 'Factors with the most influence on this forecast',
   'แสดงน้อยลง': 'Show less',
   'ดูเพิ่มเติม ({n})': 'Show more ({n})',
@@ -245,6 +248,7 @@ export default {
   'เปิดอยู่ · เฝ้าจังหวัด{name}': 'On · watching {name}',
   'เปิดอยู่': 'On',
   'จังหวัดที่แจ้งเตือน': 'Alert province',
+  'ต่างจากจังหวัดหลัก ({name})': 'Differs from your home province ({name})',
   'เปลี่ยนจังหวัดไม่สำเร็จ ลองใหม่อีกครั้ง': "Couldn't change the province. Please try again.",
   'รับแจ้งเตือนแม้ไม่ได้เปิดแอปอยู่': 'Get alerts even when the app is closed',
   'ติดตั้งแอปลงหน้าจอโฮมก่อน (iOS รองรับเฉพาะแอปที่ติดตั้งแล้ว)': 'Add the app to your Home Screen first (iOS only supports installed apps)',

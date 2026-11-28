@@ -63,7 +63,7 @@ async function handleSubmit() {
 </template>
 
 <style scoped>
-/* โทเคนสีธีมมาจาก :root ใน main.css (ใช้ชุดเดียวกับหน้าพยากรณ์/แผนที่/โปรไฟล์) */
+/* สีธีมมาจาก :root ใน main.css (ชุดเดียวกับหน้าอื่น) */
 .auth-page {
   min-height: 100vh;
   padding: var(--app-top-offset) 16px calc(var(--app-bottom-offset) + 24px);
@@ -102,7 +102,7 @@ input {
   background: var(--card);
   color: var(--ink);
   font-family: inherit;
-  font-size: 1rem; /* >=16px กัน iOS zoom เข้าช่องพิมพ์ */
+  font-size: 1rem; /* ตัวอักษรอย่างน้อย 16px กัน iOS ซูมเข้าตอนแตะช่องพิมพ์ */
 }
 input:focus-visible,
 .btn:focus-visible {
@@ -144,8 +144,8 @@ input:focus-visible,
 .switch-link a { color: var(--accent); font-weight: 600; text-decoration: none; }
 .switch-link a:hover { text-decoration: underline; }
 
-/* เดสก์ท็อป: จัดกล่องฟอร์มให้อยู่กึ่งกลางหน้าจอทั้งแนวตั้งและแนวนอน (margin: auto ใน flex column —
-   ถ้าเนื้อหาสูงกว่าจอจะตกลงเป็นชิดบนเองโดยไม่ถูกตัด) มือถือชิดบน */
+/* จอใหญ่: จัดกล่องฟอร์มไว้กลางจอทั้งแนวตั้งและแนวนอน (margin: auto ใน flex column
+   ถ้าเนื้อหาสูงกว่าจอจะชิดบนเองโดยไม่โดนตัด) มือถือชิดบน */
 @media (min-width: 721px) {
   .auth-page { display: flex; flex-direction: column; }
   .wrap { margin: auto; width: 100%; }

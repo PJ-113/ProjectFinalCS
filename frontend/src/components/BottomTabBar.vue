@@ -5,10 +5,10 @@ import { House, ChartColumn, Settings } from '@lucide/vue'
 import { isAdmin } from '../auth'
 import { t } from '../i18n'
 
-// แถบนำทางล่างสำหรับมือถือ (≤720px) แสดงผลเฉพาะจอแคบด้วย CSS เดสก์ท็อปใช้ top nav ใน AppHeader
-// "เปรียบเทียบ" เป็น admin-only (route guard อยู่ที่ router/index.js)
-// แท็บ "แผนที่" ถูกเอาออก — รวมเข้าเป็นส่วนหนึ่งของหน้า "/" แล้ว (DashboardMap.vue)
-// แท็บ "ตั้งค่า" แทน "โปรไฟล์/เข้าสู่ระบบ" เดิม — แสดงตลอดไม่ว่าจะ login หรือไม่ (เข้าสู่ระบบอยู่ในหน้าตั้งค่า)
+// แถบเมนูล่างสำหรับมือถือ (≤720px) ซ่อนด้วย CSS บนจอใหญ่ ซึ่งใช้เมนูบนใน AppHeader แทน
+// "เปรียบเทียบ" เห็นเฉพาะ admin (route guard อยู่ที่ router/index.js)
+// ไม่มีแท็บ "แผนที่" แล้ว เพราะรวมไปอยู่ในหน้าแรก (DashboardMap.vue)
+// แท็บ "ตั้งค่า" มาแทน "โปรไฟล์/เข้าสู่ระบบ" แสดงตลอด เข้าสู่ระบบได้จากในหน้าตั้งค่า
 const route = useRoute()
 
 const tabs = computed(() => {
@@ -20,9 +20,9 @@ const tabs = computed(() => {
   return list
 })
 
-// ไฮไลต์แท็บตาม prefix ของ path (เช่น /settings/profile ยังนับเป็นแท็บตั้งค่า) — exact-active-class เดิม
-// ไม่ครอบคลุมหน้าย่อย เพราะ route ของหน้าย่อยไม่ได้เป็น nested route ของ /settings; หน้า login/register
-// นับเป็นแท็บตั้งค่าด้วย เพราะเข้ามาจากการ์ดในหน้าตั้งค่า
+// ไฮไลต์แท็บตามต้น path เช่น /settings/profile ก็นับเป็นแท็บตั้งค่า
+// exact-active-class ใช้ไม่ได้เพราะหน้าย่อยไม่ได้เป็น nested route ของ /settings
+// หน้า login/register ก็นับเป็นแท็บตั้งค่า เพราะเข้ามาจากการ์ดในหน้าตั้งค่า
 function isActive(to) {
   if (to === '/') return route.path === '/'
   if (to === '/settings') {

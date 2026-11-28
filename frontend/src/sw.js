@@ -1,6 +1,6 @@
-// Custom service worker (injectManifest mode — ดู vite.config.js) แทนที่ generateSW เดิม
-// เหตุผลที่ต้องย้ายมาเขียนเอง: generateSW ไม่เปิดช่องให้เพิ่ม event listener เอง (push/notificationclick)
-// ทุกอย่างที่ workbox: {...} เคยทำให้ฟรีใน generateSW ต้องประกอบเองที่นี่ทั้งหมด
+// service worker ที่เขียนเอง (โหมด injectManifest ดู vite.config.js) แทน generateSW เดิม
+// ต้องเขียนเองเพราะ generateSW ไม่ให้เพิ่ม event listener (push/notificationclick)
+// อะไรที่ workbox: {...} เคยทำให้ใน generateSW ต้องมาเขียนเองที่นี่ทั้งหมด
 
 import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching'
 import { registerRoute, NavigationRoute } from 'workbox-routing'
@@ -9,24 +9,24 @@ import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 import { clientsClaim } from 'workbox-core'
 
-// registerType: 'autoUpdate' เดิมได้พฤติกรรม "เปิดใช้ service worker ใหม่ทันที" มาฟรีจาก generateSW —
-// ต้องสั่งเองสองบรรทัดนี้ถึงจะได้พฤติกรรมเดิม
+// generateSW เดิมให้ registerType: 'autoUpdate' (เปิดใช้ service worker ตัวใหม่ทันที) มาเอง
+// ตอนนี้ต้องสั่งเองสองบรรทัดนี้
 self.skipWaiting()
 clientsClaim()
 
-// precache manifest ถูกแทนที่ตรงนี้ตอน build โดย vite-plugin-pwa (self.__WB_MANIFEST)
+// vite-plugin-pwa จะแทนที่ self.__WB_MANIFEST ด้วยรายการไฟล์ precache ตอน build
 precacheAndRoute(self.__WB_MANIFEST)
 
-// /api/* ต้องเป็นข้อมูลสดเสมอ ไม่ cache แบบ offline-first — ปล่อยให้ fetch ตรงไป network ทุกครั้ง
-// service worker ดูแลแค่ static assets (JS/CSS/HTML shell) เท่านั้น (เดิมคือ navigateFallbackDenylist)
+// /api/* ต้องได้ข้อมูลสดเสมอ ไม่ cache ปล่อยให้ไปที่ network ทุกครั้ง
+// service worker ดูแลแค่ไฟล์ static (JS/CSS/HTML) (เดิมคือ navigateFallbackDenylist)
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), {
     denylist: [/^\/api\//],
   })
 )
 
-// แผนที่ (/map) โหลด tile จาก OpenStreetMap — เป็นภาพนิ่งไม่เปลี่ยนบ่อย cache ยาวได้ปลอดภัย
-// ต่างจาก /api/* ด้านบนที่ต้องสดเสมอ, ลด request ซ้ำและช่วยให้ใช้ offline ได้บางส่วน
+// tile แผนที่จาก OpenStreetMap ไม่ค่อยเปลี่ยน cache นานได้ ต่างจาก /api/* ข้างบน
+// ช่วยลด request ซ้ำและใช้แบบ offline ได้บางส่วน
 registerRoute(
   /^https:\/\/[abc]\.tile\.openstreetmap\.org\/.*/i,
   new CacheFirst({
@@ -39,8 +39,8 @@ registerRoute(
 )
 
 // ===== Web Push =====
-// payload ถูกส่งมาจาก app.py:send_push() เป็น JSON {title, body, tag, url} — เลียนข้อความจาก
-// frontend/src/notifications.js builder ตัวเดียวกันเป๊ะ (ดู CHANGELOG ตอน Web Push)
+// payload มาจาก send_push() ใน app.py เป็น JSON {title, body, tag, url}
+// ข้อความตรงกับ builder ใน frontend/src/notifications.js
 self.addEventListener('push', (event) => {
   const data = event.data ? event.data.json() : {}
   event.waitUntil(
@@ -48,13 +48,17 @@ self.addEventListener('push', (event) => {
       body: data.body || '',
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: data.tag, // ชื่อเงื่อนไข (threshold/transition/imminent/trend/silence) — กันซ้อนถ้าเผลอส่งซ้ำ
+      tag: data.tag, // ชื่อเงื่อนไข (threshold/transition/imminent/trend/silence) กันแจ้งเตือนซ้อนถ้าเผลอส่งซ้ำ
+      // tag เดียวกันจะทับอันเก่า แต่ถ้าไม่ใส่ renotify และอันเก่ายังค้างในศูนย์แจ้งเตือน มันจะแทนที่เงียบๆ ไม่มีเสียงไม่เด้ง
+      // เช่น "ดี->ปานกลาง" ยังค้างอยู่ แล้วแย่ลงอีกขั้น ผู้ใช้จะไม่รู้ตัว
+      // renotify ใช้ได้เฉพาะตอนมี tag (ไม่งั้น showNotification จะ throw) เลยใส่เฉพาะตอนมี tag
+      ...(data.tag ? { renotify: true } : {}),
       data: { url: data.url || '/notifications' },
     })
   )
 })
 
-// คลิกแจ้งเตือน -> โฟกัสแท็บที่เปิดอยู่ถ้ามี ไม่งั้นเปิดแท็บใหม่ไปหน้า /notifications
+// กดแจ้งเตือนแล้วไปที่แท็บที่เปิดอยู่ถ้ามี ไม่งั้นเปิดแท็บใหม่ไปที่หน้า /notifications
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const url = event.notification.data?.url || '/notifications'

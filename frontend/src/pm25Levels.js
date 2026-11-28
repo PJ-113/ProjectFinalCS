@@ -1,5 +1,5 @@
-// ระดับ/สี PM2.5 ตรงกับ PM25_LEVELS ใน app.py (มาตรฐาน คพ. 2566) — โมดูลกลางเดียวที่ ForecastView.vue
-// และ MapView.vue ใช้ร่วมกัน ต้อง match string สถานะให้ตรงเป๊ะกับที่ pm25_status() คืนกลับมา
+// ระดับและสีของ PM2.5 ตรงกับ PM25_LEVELS ใน app.py (มาตรฐาน คพ. 2566) ใช้ร่วมกันหลายหน้า
+// ชื่อสถานะต้องตรงกับที่ pm25_status() ส่งมาทุกตัวอักษร
 
 export const PM25_LEVELS = [
   { max: 15, status: "ดีมาก", cssVar: "--excellent", statusClass: "status-excellent", hex: "#3b82f6" },
@@ -18,8 +18,8 @@ export function levelIndex(pm25) {
   return i === -1 ? PM25_LEVELS.length - 1 : i;
 }
 
-// ตำแหน่ง (0-100%) ของ marker บนแถบสเกล 5 ระดับเท่ากันช่อง — ตำแหน่งในช่องคือสัดส่วนภายในช่วงของระดับนั้น
-// ระดับสุดท้าย (>75) ไม่มีเพดาน ใช้ 75-125 เป็นช่วงแสดงผลเท่านั้น (ค่าเกินนั้นชิดขอบขวาสุด)
+// ตำแหน่ง (0-100%) ของตัวชี้บนแถบสเกล 5 ช่องเท่ากัน ตำแหน่งในช่องคิดตามสัดส่วนในช่วงของระดับนั้น
+// ระดับสุดท้าย (>75) ไม่มีเพดาน ใช้ 75-125 เป็นช่วงแสดงผล ค่าที่เกินจะชิดขวาสุด
 const SCALE_LOWS = [0, 15, 25, 37.5, 75];
 const SCALE_HIGHS = [15, 25, 37.5, 75, 125];
 export function scaleMarkerPct(pm25) {
@@ -31,7 +31,7 @@ export function scaleMarkerPct(pm25) {
 
 import { t } from "./i18n";
 
-// คำแนะนำสั้นๆ ใต้ค่า PM2.5 ปัจจุบัน ตามระดับ status ที่ backend ส่งมา
+// คำแนะนำสั้นๆ ใต้ค่า PM2.5 ตอนนี้ ตามระดับที่ backend ส่งมา
 const ADVICE_BY_STATUS = {
   ดีมาก: "อากาศดีมาก ทำกิจกรรมกลางแจ้งได้ตามปกติ",
   ดี: "อากาศดี ทำกิจกรรมกลางแจ้งได้ตามปกติ",
@@ -43,18 +43,18 @@ export function adviceForStatus(status) {
   return t(ADVICE_BY_STATUS[status] || "");
 }
 
-// numeric pm25 -> ชื่อ CSS custom property (--excellent/--good/--moderate/--unhealthy/--bad)
+// ค่า pm25 -> ชื่อตัวแปรสี CSS (--excellent/--good/--moderate/--unhealthy/--bad)
 export function severityVar(pm25) {
   return levelForPm25(pm25).cssVar;
 }
 
-// Thai status string (เช่น current.status จาก /api/forecast) -> CSS class name
+// ชื่อระดับภาษาไทย (เช่น current.status จาก /api/forecast) -> ชื่อ class CSS
 export function statusClass(status) {
   const level = PM25_LEVELS.find((l) => l.status === status);
   return level ? level.statusClass : "status-bad";
 }
 
-// numeric pm25 -> hex สีตรง ใช้ตอนต้องการ literal color (เช่น Leaflet circleMarker fillColor)
+// ค่า pm25 -> สี hex ใช้ตอนต้องการสีจริงๆ เช่น fillColor ของ Leaflet circleMarker
 export function severityHex(pm25) {
   return levelForPm25(pm25).hex;
 }

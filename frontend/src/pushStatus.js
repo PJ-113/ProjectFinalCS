@@ -2,11 +2,11 @@ import { onMounted, ref, toValue } from 'vue'
 import { subscribeToPush, unsubscribeFromPush, getExistingPushSubscription } from './notifications'
 import { t } from './i18n'
 
-// สถานะ Web Push ใช้ร่วมกันระหว่าง PushPrompt.vue (การ์ดในหน้าแจ้งเตือน) และสวิตช์ในหน้าตั้งค่า
-// (SettingsView.vue) — แยกออกมาที่เดียวกันไม่ให้ logic ตรวจ iOS/permission/subscription เขียนซ้ำสองที่
+// สถานะ Web Push ใช้ร่วมกันระหว่าง PushPrompt.vue (การ์ดในหน้าแจ้งเตือน) กับสวิตช์ในหน้าตั้งค่า (SettingsView.vue)
+// รวมไว้ที่เดียวจะได้ไม่ต้องเขียนเช็ค iOS/permission/subscription ซ้ำสองที่
 // status: 'checking' | 'unsupported' | 'denied' | 'ios-not-installed' | 'subscribable' | 'subscribed'
-// pushedProvince: จังหวัดที่ subscription ของเครื่องนี้ล็อกไว้จริงในตาราง push_subscriptions (ถามจาก
-// /api/push/status) — คนละค่ากับจังหวัดที่กำลังดูอยู่ (push ไม่เปลี่ยนตามจังหวัดที่ดู ดู CHANGELOG 269)
+// pushedProvince: จังหวัดที่ subscription ของเครื่องนี้ตั้งไว้จริงในตาราง push_subscriptions (ถามจาก /api/push/status)
+// ไม่ใช่จังหวัดที่กำลังดูอยู่ เพราะ push ไม่ได้เปลี่ยนตามจังหวัดที่ดู
 
 async function fetchServerProvince(endpoint) {
   const res = await fetch('/api/push/status', {
@@ -19,7 +19,7 @@ async function fetchServerProvince(endpoint) {
 }
 
 function isStandalone() {
-  // iOS Safari ต้องติดตั้งเป็น PWA ก่อนถึงจะรับ push ได้จริง (เหมือน InstallPrompt.vue)
+  // iOS Safari ต้องติดตั้งเป็นแอปก่อนถึงจะรับ push ได้ (เช็คแบบเดียวกับ InstallPrompt.vue)
   return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true
 }
 
@@ -34,8 +34,8 @@ export function usePushStatus(province) {
   const pushedProvince = ref(null)
 
   async function refreshStatus() {
-    // เช็ค iOS-ไม่ได้ติดตั้งก่อนเช็คว่า API มีจริงไหม — บน iOS Safari ที่ไม่ได้เปิดจากไอคอนหน้าจอโฮม
-    // Notification/PushManager จะไม่มีอยู่ใน window เลย ถ้าเช็ค unsupported ก่อนจะไม่ได้โชว์ hint "ติดตั้งแอปก่อน"
+    // เช็คว่าเป็น iOS ที่ยังไม่ติดตั้งก่อนเช็คว่ามี API ไหม เพราะ iOS Safari ที่ไม่ได้เปิดจากไอคอนหน้าจอโฮม
+    // จะไม่มี Notification/PushManager ใน window เลย ถ้าเช็ค unsupported ก่อนจะไม่ได้บอกให้ติดตั้งแอปก่อน
     if (isIOS() && !isStandalone()) {
       status.value = 'ios-not-installed'
       return
@@ -56,12 +56,12 @@ export function usePushStatus(province) {
     }
     try {
       const server = await fetchServerProvince(existing.endpoint)
-      // เบราว์เซอร์ยังมี subscription แต่ฝั่ง server ไม่มีแถวแล้ว (เช่นถูกลบตอนส่งแล้วได้ 404/410) —
-      // ถือว่ายังไม่ได้เปิด กดเปิดใหม่จะ upsert แถวกลับมาเอง
+      // เบราว์เซอร์ยังมี subscription แต่ server ไม่มีแถวแล้ว (เช่นถูกลบตอนส่งแล้วได้ 404/410)
+      // ถือว่ายังไม่ได้เปิด กดเปิดใหม่จะสร้างแถวกลับมาเอง
       pushedProvince.value = server.subscribed ? server.province : null
       status.value = server.subscribed ? 'subscribed' : 'subscribable'
     } catch {
-      // ถาม server ไม่ได้ (offline ฯลฯ) — ยังถือว่าเปิดอยู่ตามเบราว์เซอร์ แค่ไม่รู้จังหวัด
+      // ถาม server ไม่ได้ (offline ฯลฯ) ยังถือว่าเปิดอยู่ตามเบราว์เซอร์ แค่ไม่รู้ว่าจังหวัดไหน
       pushedProvince.value = null
       status.value = 'subscribed'
     }
@@ -101,8 +101,8 @@ export function usePushStatus(province) {
     }
   }
 
-  // เปลี่ยนจังหวัดที่แจ้งเตือน — ใช้ subscription เดิมของเบราว์เซอร์ (subscribeToPush ไม่สร้างใหม่ถ้ามีอยู่แล้ว)
-  // แล้ว POST /api/push/subscribe ซึ่ง upsert ทับแถวเดิมด้วยจังหวัดใหม่ (+ รีเซ็ต dedup) ไม่ต้องขอ permission ซ้ำ
+  // เปลี่ยนจังหวัดที่แจ้งเตือน ใช้ subscription เดิมของเบราว์เซอร์ (subscribeToPush ไม่สร้างใหม่ถ้ามีอยู่แล้ว)
+  // แล้ว POST /api/push/subscribe ซึ่งเขียนทับแถวเดิมด้วยจังหวัดใหม่และล้าง dedup ไม่ต้องขอ permission ใหม่
   async function changeProvince(newProvince) {
     if (!newProvince || newProvince === pushedProvince.value) return
     errorMsg.value = ''

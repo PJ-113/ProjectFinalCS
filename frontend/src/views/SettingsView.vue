@@ -9,9 +9,9 @@ import { usePushStatus } from '../pushStatus'
 import ProvincePickerSheet from '../components/ProvincePickerSheet.vue'
 import { t, localeState, setLocale, provinceName } from '../i18n'
 
-// หน้าตั้งค่า (แทนหน้าโปรไฟล์เดิม) — เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
-// ส่วนบัญชี (ข้อมูลส่วนตัว/เปลี่ยนรหัสผ่าน/ออกจากระบบ) แสดงเฉพาะตอน login แล้ว หน้าย่อยอยู่ที่
-// /settings/profile (SettingsProfileView.vue) และ /settings/password (SettingsPasswordView.vue)
+// หน้าตั้งค่า (แทนหน้าโปรไฟล์เดิม) เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
+// ส่วนบัญชี (ข้อมูลส่วนตัว เปลี่ยนรหัสผ่าน ออกจากระบบ) แสดงเฉพาะตอน login แล้ว
+// หน้าย่อยอยู่ที่ /settings/profile (SettingsProfileView.vue) และ /settings/password (SettingsPasswordView.vue)
 const router = useRouter()
 
 const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toUpperCase())
@@ -24,11 +24,11 @@ const profileSub = computed(() => {
   return parts.join(' · ')
 })
 
-// ธีม: ภาพตัวอย่างหน้าจอย่อของแต่ละแบบ ใช้สีจริงของธีมนั้น (ค่าเดียวกับ --ground/--card/--ink/--line ใน main.css)
+// ธีม: ภาพตัวอย่างหน้าจอเล็กๆ ของแต่ละแบบ ใช้สีจริงของธีมนั้น (ค่าเดียวกับ --ground/--card/--ink/--line ใน main.css)
 // "ตามระบบ" เป็นภาพครึ่งสว่างครึ่งมืด
 const LIGHT = { ground: '#f6f4ef', card: '#ffffff', ink: '#16181d', line: '#e6e1d6' }
 const DARK = { ground: '#0e1013', card: '#171a1f', ink: '#f3f4f6', line: '#272b33' }
-// ภาษา: ชื่อแต่ละภาษาเขียนด้วยภาษานั้นเอง (ไม่แปล) ให้คนที่อ่านอีกภาษาไม่ออกก็ยังหาเจอ
+// ภาษา: เขียนชื่อแต่ละภาษาด้วยภาษานั้นเอง (ไม่แปล) คนที่อ่านอีกภาษาไม่ออกก็ยังหาเจอ
 const LANGUAGE_OPTIONS = [
   { id: 'th', label: 'ไทย' },
   { id: 'en', label: 'English' },
@@ -40,14 +40,21 @@ const THEME_OPTIONS = [
   { id: 'system', label: 'ตามระบบ', halves: [LIGHT, DARK] },
 ]
 
-// Web Push: watchedProvince = จังหวัดเริ่มต้นตอนกดเปิดครั้งแรกเท่านั้น (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่
-// เลือกดูอยู่) — หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) ซึ่งเปลี่ยนเองได้
-// จากแถว "จังหวัดที่แจ้งเตือน" ไม่เปลี่ยนตามจังหวัดที่ดูอยู่ (เดิมโชว์ watchedProvince ซึ่งอาจไม่ตรงกับความจริง)
+// Web Push: watchedProvince ใช้เป็นจังหวัดเริ่มต้นตอนกดเปิดครั้งแรกเท่านั้น (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่ดูอยู่)
+// หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) ซึ่งเปลี่ยนได้จากแถว
+// "จังหวัดที่แจ้งเตือน" และไม่เปลี่ยนตามจังหวัดที่ดู (เดิมแสดง watchedProvince ซึ่งอาจไม่ตรงกับความจริง)
 const watchedProvince = computed(() => authState.user?.home_province || provinceState.selected)
 const push = usePushStatus(watchedProvince)
 const pushedProvinceName = computed(
   () => provinceName(provinceState.list.find((p) => p.province_en === push.pushedProvince.value)),
 )
+// ถ้าจังหวัดที่แจ้งเตือนไม่ตรงกับจังหวัดหลักในบัญชี ให้บอกไว้ใต้แถว ผู้ใช้จะรู้ว่าตั้งไว้คนละจังหวัด
+// เช่นเปิด push ตอนเป็น guest แล้วค่อยล็อกอิน หรือเลือกจังหวัดอื่นไว้เอง ไม่เปลี่ยนให้อัตโนมัติ แค่บอก
+// guest หรือยังไม่ตั้งจังหวัดหลักไม่มีอะไรให้เทียบ ไม่ต้องแสดง
+const pushDiffersFromHome = computed(() => {
+  const home = authState.user?.home_province
+  return Boolean(home && push.pushedProvince.value && push.pushedProvince.value !== home)
+})
 const pushPickerOpen = ref(false)
 const pushOn = computed(() => push.status.value === 'subscribed')
 const pushToggleable = computed(() => ['subscribed', 'subscribable', 'checking'].includes(push.status.value))
@@ -213,7 +220,12 @@ async function handleLogout() {
           @click="pushPickerOpen = true"
         >
           <MapPin :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
-          <span class="row-text"><span class="row-title">{{ t('จังหวัดที่แจ้งเตือน') }}</span></span>
+          <span class="row-text">
+            <span class="row-title">{{ t('จังหวัดที่แจ้งเตือน') }}</span>
+            <span v-if="pushDiffersFromHome" class="row-sub">
+              {{ t('ต่างจากจังหวัดหลัก ({name})', { name: homeProvinceName }) }}
+            </span>
+          </span>
           <span class="row-value">{{ pushedProvinceName || '—' }}</span>
           <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
         </button>
@@ -222,7 +234,7 @@ async function handleLogout() {
         </div>
       </div>
 
-      <!-- ออกจากระบบ: แยกการ์ดไว้ล่างสุด ไม่ให้กดโดนง่าย -->
+      <!-- ออกจากระบบ: แยกเป็นการ์ดไว้ล่างสุด จะได้ไม่เผลอกด -->
       <div v-if="authState.user" class="section section-logout">
         <div class="section-head" aria-hidden="true"></div>
       <section class="group">
@@ -246,7 +258,7 @@ async function handleLogout() {
 </template>
 
 <style scoped>
-/* โทเคนสีมาจาก :root ใน main.css (ชุดเดียวกับหน้าแจ้งเตือน/หน้าย่อยตั้งค่า) */
+/* สีมาจาก :root ใน main.css (ชุดเดียวกับหน้าแจ้งเตือนและหน้าย่อยของตั้งค่า) */
 .settings-page {
   min-height: 100vh;
   padding: var(--app-top-offset) 16px calc(var(--app-bottom-offset) + 24px);
@@ -377,7 +389,7 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
 .theme-label { font-size: 0.875rem; font-weight: 500; }
 .theme-option.active .theme-label { color: var(--ink); font-weight: 700; }
 
-/* ภาษา: segmented 2 ปุ่ม (หน้าตาเดียวกับ .segmented ในหน้าข้อมูลส่วนตัว) */
+/* ภาษา: ปุ่มแบ่ง 2 ช่อง (หน้าตาเหมือน .segmented ในหน้าข้อมูลส่วนตัว) */
 .lang-group {
   display: flex;
   gap: 4px;
@@ -426,7 +438,7 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
 
 .push-error { margin: 0 0 0 8px; font-size: 0.8rem; color: var(--danger); }
 
-/* แต่ละกลุ่ม: มือถือ = หัวข้อเหนือการ์ด, จอกว้าง = หัวข้อ+คำอธิบายซ้าย การ์ดขวา (ดู media query ด้านล่าง) */
+/* แต่ละกลุ่ม: มือถือให้หัวข้ออยู่เหนือการ์ด จอกว้างให้หัวข้อกับคำอธิบายอยู่ซ้าย การ์ดอยู่ขวา (ดู media query ข้างล่าง) */
 .section { display: flex; flex-direction: column; gap: 10px; }
 .section-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .section-desc { display: none; margin: 4px 0 0; font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
@@ -435,7 +447,7 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
 
 .footer { margin: 8px 0 0; text-align: center; font-size: 0.75rem; color: var(--muted); }
 
-/* เดสก์ท็อป: กว้างขึ้นเป็น 2 คอลัมน์ ไม่อัดกันกลางจอ */
+/* จอใหญ่: แบ่งเป็น 2 คอลัมน์ ไม่อัดอยู่กลางจอ */
 @media (min-width: 900px) {
   .wrap { max-width: 880px; gap: 0; }
   h1 { font-size: 1.9rem; margin-bottom: 16px; }
@@ -444,7 +456,7 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
     grid-template-columns: 240px minmax(0, 1fr);
     gap: 40px;
     padding: 28px 0;
-    /* เส้นคั่นกลุ่มเข้มกว่า --line (ซึ่งจางเกินบนพื้น --ground) — ผสมจาก --ink จึงเข้ากับทั้งธีมสว่างและมืด */
+    /* เส้นคั่นกลุ่มเข้มกว่า --line (ซึ่งจางเกินบนพื้น --ground) ผสมจาก --ink จึงใช้ได้ทั้งธีมสว่างและมืด */
     border-top: 1px solid color-mix(in srgb, var(--ink) 20%, var(--ground));
   }
   .section > .group,

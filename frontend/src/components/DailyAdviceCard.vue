@@ -3,19 +3,19 @@ import { computed, ref, watch } from "vue";
 import { Check, Eye, Fan, Pill } from "@lucide/vue";
 import { t } from "../i18n";
 
-// การ์ด "คำแนะนำวันนี้" (CHANGELOG 270) — ข้อป้องกันตัวเป็นไอคอน แตะแล้วเห็นประโยคเต็ม (ดีไซน์ Option D)
-// ids มาจาก advice_config ของ /api/forecast (PROTECTIVE_ADVICE_RULES ใน app.py = แหล่งกฎที่เดียว) เลือกแถวตาม
-// ระดับฝุ่น "ตอนนี้" โดย DashboardMap.vue — ไฟล์นี้รู้แค่ id -> ไอคอน/ข้อความ (แปลภาษาผ่าน t())
-// ตั้งใจไม่ใช่ checklist: ไม่มีติ๊ก ไม่เก็บสถานะว่าทำแล้วหรือยัง
-// สีไอคอน/กล่องประโยคเป็นสีกลาง (--track/--ink) ไม่เปลี่ยนตามระดับฝุ่น — เคยใช้ --hero-bg ของหน้าแล้วระดับ "ดี"
-// ทำให้ไอคอนข้อควรระวังเป็นสีเขียว อ่านเหมือน "ปลอดภัย" และปนกับสถานะปกติ (CHANGELOG 271); สีเขียวสงวนไว้ให้
-// สถานะ "ปกติ — ไม่มีข้อควรระวังพิเศษ" อย่างเดียว ระดับฝุ่นดูจากสีการ์ด PM2.5 ด้านบน
+// การ์ด "คำแนะนำวันนี้" แสดงวิธีป้องกันตัวเป็นไอคอน แตะแล้วเห็นประโยคเต็ม
+// id มาจาก advice_config ของ /api/forecast (กฎอยู่ที่ PROTECTIVE_ADVICE_RULES ใน app.py ที่เดียว)
+// DashboardMap.vue เลือกแถวตามระดับฝุ่นตอนนี้ ไฟล์นี้รู้แค่ว่า id ไหนใช้ไอคอนและข้อความอะไร (แปลผ่าน t())
+// ไม่ได้ทำเป็น checklist ไม่มีให้ติ๊ก และไม่จำว่าทำแล้วหรือยัง
+// สีไอคอนกับกล่องข้อความเป็นสีกลาง (--track/--ink) ไม่เปลี่ยนตามระดับฝุ่น เคยใช้ --hero-bg แล้วตอนระดับ "ดี"
+// ไอคอนข้อควรระวังกลายเป็นสีเขียว ดูเหมือนบอกว่าปลอดภัย สีเขียวจึงเก็บไว้ใช้กับสถานะ
+// "ปกติ ไม่มีข้อควรระวังพิเศษ" อย่างเดียว ระดับฝุ่นดูจากสีการ์ด PM2.5 ด้านบน
 const props = defineProps({
   ids: { type: Array, required: true },
   riskGroup: { type: String, default: "ทั่วไป" },
 });
 
-// ไอคอนหน้ากาก/N95/หน้าต่างไม่มีใน lucide — วาดเป็น SVG เองใน template (kind = 'mask' | 'n95' | 'window')
+// lucide ไม่มีไอคอนหน้ากาก N95 และหน้าต่าง เลยวาด SVG เองใน template (kind = 'mask' | 'n95' | 'window')
 const ITEMS = {
   mask: { kind: "mask", label: "สวมหน้ากาก", sentence: "สวมหน้ากากป้องกันฝุ่นเมื่อออกนอกอาคาร" },
   n95: { kind: "n95", label: "หน้ากาก N95", sentence: "สวมหน้ากาก N95 เมื่อจำเป็นต้องออกนอกอาคาร" },
@@ -35,7 +35,7 @@ const ITEMS = {
 
 const items = computed(() =>
   props.ids
-    .filter((id) => ITEMS[id]) // id ที่ frontend ยังไม่รู้จัก (backend ใหม่กว่า) ข้ามไป ไม่ทำให้การ์ดพัง
+    .filter((id) => ITEMS[id]) // id ที่ยังไม่รู้จัก (backend ใหม่กว่า) ข้ามไป การ์ดไม่พัง
     .map((id) => {
       const def = ITEMS[id];
       const sentence = def.sentenceByGroup
@@ -46,7 +46,7 @@ const items = computed(() =>
 );
 
 const picked = ref(0);
-// ระดับฝุ่น/กลุ่มเสี่ยงเปลี่ยน (เช่น poll ค่าตอนนี้ทุก 2 นาที) -> ชุดไอคอนเปลี่ยน -> กลับไปเลือกอันแรก
+// ระดับฝุ่นหรือกลุ่มเสี่ยงเปลี่ยน (เช่นค่าตอนนี้อัปเดตทุก 2 นาที) ชุดไอคอนจะเปลี่ยน ให้กลับไปเลือกอันแรก
 watch(() => props.ids.join(","), () => { picked.value = 0; });
 
 const detail = computed(() => items.value[Math.min(picked.value, items.value.length - 1)]?.sentence ?? "");

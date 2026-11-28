@@ -355,7 +355,7 @@ const modelBreakdown = computed(() => {
     color: modelHex(m.model_used),
     line1: `MAE ±${m.mae} µg/m³ (n=${m.n}${m.basis === "mixed" ? ", รวม backfill" : m.basis === "live" ? ", live ล้วน" : ""})`,
     line2: `backfill ${m.n_backfill} / live ${m.n_live}`,
-    // naive_fallback ไม่มี coverage (ช่วงกว้าง 0 เสมอ)
+    // naive_fallback ไม่มี coverage (ช่วงกว้างเป็น 0 เสมอ)
     line3: m.coverage_pct != null ? `coverage ${m.coverage_pct}% (n=${m.n_coverage})` : m.model_used === "naive_fallback" ? "ไม่มีช่วงความเชื่อมั่น (persistence)" : null,
   }));
 });
@@ -385,7 +385,7 @@ watch(() => provinceState.selected, () => {
       </div>
       <p class="subtitle">ดูว่าที่ผ่านมาระบบพยากรณ์ PM2.5 แม่นยำแค่ไหน เทียบกับค่าที่วัดได้จริง</p>
 
-      <!-- การ์ดคำตอบหลัก: สรุปความแม่นยำแบบภาพรวม -->
+      <!-- การ์ดหลัก: สรุปความแม่นยำโดยรวม -->
       <div class="card hero-card">
         <div class="hero-row">
           <div class="hero-icon" :class="overviewQuality ? 'quality-' + overviewQuality.cls : ''">
@@ -401,7 +401,7 @@ watch(() => provinceState.selected, () => {
         </div>
       </div>
 
-      <!-- ความแม่นยำตามระยะเวลาพยากรณ์ล่วงหน้า -->
+      <!-- ความแม่นยำตามจำนวนชั่วโมงที่พยากรณ์ล่วงหน้า -->
       <div class="card">
         <div class="section-title">ความแม่นยำ ตามระยะเวลาที่พยากรณ์ล่วงหน้า</div>
         <div class="bar-legend">
@@ -459,7 +459,7 @@ watch(() => provinceState.selected, () => {
         </div>
       </div>
 
-      <!-- รายละเอียดทางเทคนิค ซ่อนไว้เป็นค่าเริ่มต้น -->
+      <!-- รายละเอียดทางเทคนิค ซ่อนไว้ก่อน -->
       <button type="button" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
         <ChevronDown :size="16" :stroke-width="2" :class="{ 'toggle-icon-open': showAdvanced }" />
         {{ showAdvanced ? "ซ่อนรายละเอียดทางเทคนิค" : "ดูรายละเอียดทางเทคนิค" }}
@@ -526,7 +526,7 @@ watch(() => provinceState.selected, () => {
 
 <style scoped>
 .compare-page {
-  /* โทเคนสีเฉพาะหน้านี้: คุณภาพการพยากรณ์ (good/moderate/bad), สีเส้นกราฟ, สีชิปโมเดล */
+  /* สีเฉพาะหน้านี้: คุณภาพการพยากรณ์ (good/moderate/bad), สีเส้นกราฟ, สีชิปโมเดล */
   --good: #22c55e;
   --moderate: #eab308;
   --bad: #ef4444;
@@ -537,7 +537,7 @@ watch(() => provinceState.selected, () => {
   --model-xgboost: #10b981;
   --model-fallback: #ec4899;
 
-  /* สีการ์ดคำตอบหลัก ปรับ tint ตามคุณภาพผ่านคลาส .quality-* บน root */
+  /* สีการ์ดหลักเปลี่ยนตามคุณภาพผ่าน class .quality-* บน root */
   --hero-bg: var(--card);
   --hero-ink: var(--ink);
 
