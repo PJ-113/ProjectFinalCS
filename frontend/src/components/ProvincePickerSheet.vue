@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { Search, X, Check } from '@lucide/vue'
-import { provinceState } from '../provinces'
+import { provinceState, fetchProvinces } from '../provinces'
 import { t, provinceName, provinceSearchText } from '../i18n'
 
 // ตัวเลือกจังหวัด (20 จังหวัด) พร้อมช่องค้นหา มือถือเป็น bottom sheet จอใหญ่เป็น dialog กลางจอ
@@ -33,12 +33,21 @@ function onKeydown(e) {
   if (e.key === 'Escape') emit('close')
 }
 
+// รายชื่อจังหวัดโหลดครั้งเดียวตอน header เปิด ถ้ารอบนั้นพลาด (เช่น server กำลังรีสตาร์ท) รายชื่อจะว่างค้าง
+// จึงลองโหลดใหม่ตอนเปิดตัวเลือกถ้ายังไม่มีรายชื่อ
+function loadListIfEmpty() {
+  if (provinceState.list.length === 0 && provinceState.status !== 'loading') {
+    fetchProvinces().catch(() => {})
+  }
+}
+
 // ผูกปุ่ม Esc เฉพาะตอนเปิด และล้างคำค้นทุกครั้งที่เปิดใหม่
 watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
       query.value = ''
+      loadListIfEmpty()
       document.addEventListener('keydown', onKeydown)
     } else {
       document.removeEventListener('keydown', onKeydown)
@@ -81,7 +90,13 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
               <Check v-if="p.province_en === selected" :size="20" :stroke-width="2.4" class="check" />
             </button>
           </li>
-          <li v-if="filtered.length === 0" class="empty">{{ t('ไม่พบจังหวัดที่ค้นหา') }}</li>
+          <!-- ยังไม่มีรายชื่อเลย ให้บอกว่ากำลังโหลดหรือโหลดไม่ได้ ไม่ใช่ "ไม่พบจังหวัดที่ค้นหา" -->
+          <li v-if="provinceState.list.length === 0 && provinceState.status === 'loading'" class="empty">{{ t('กำลังโหลดรายชื่อจังหวัด…') }}</li>
+          <li v-else-if="provinceState.list.length === 0" class="empty">
+            {{ t('โหลดรายชื่อจังหวัดไม่ได้') }}
+            <button type="button" class="retry-link" @click="loadListIfEmpty">{{ t('ลองอีกครั้ง') }}</button>
+          </li>
+          <li v-else-if="filtered.length === 0" class="empty">{{ t('ไม่พบจังหวัดที่ค้นหา') }}</li>
         </ul>
       </div>
     </div>
@@ -194,4 +209,9 @@ h2 { margin: 0; font-size: 1.15rem; font-weight: 700; }
 .province-name { flex: 1; }
 .check { flex-shrink: 0; }
 .empty { padding: 20px 8px; color: var(--muted); }
+.retry-link {
+  margin-left: 6px; padding: 0; border: none; background: none;
+  color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline;
+}
+.retry-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 </style>

@@ -202,8 +202,11 @@ ACTIVE_HOURS_END_TH = 20
 
 
 def find_best_time(forecast):
+    """ชั่วโมงที่ค่าพยากรณ์ต่ำที่สุดใน 24 ชม. ข้างหน้า ดูเฉพาะ 06:00-20:00 ถ้าไม่มีชั่วโมงในช่วงนี้เลยใช้ทั้งหมด
 
-    active_hours = [f for f in forecast if ACTIVE_HOURS_START_TH <= f["hour_thai"] <= ACTIVE_HOURS_END_TH]
+    คัดช่วงเวลาด้วย display_hour_thai (เวลาที่ผู้ใช้เห็น) ไม่ใช่ hour_thai ดิบ ซึ่งช้ากว่า 1 ชม.
+    ถ้าใช้ hour_thai ชั่วโมงที่ผู้ใช้เห็นเป็น 21:00 จะหลุดเข้ามาในช่วง 06:00-20:00 ด้วย"""
+    active_hours = [f for f in forecast if ACTIVE_HOURS_START_TH <= f["display_hour_thai"] <= ACTIVE_HOURS_END_TH]
     return min(active_hours or forecast, key=lambda x: x["pm25"])
 
 
@@ -2505,7 +2508,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
         forecast_time_utc = latest_time + pd.Timedelta(hours=h)
         forecast_time_th = forecast_time_utc.tz_convert("Asia/Bangkok")
         # display_time/display_hour_thai คือเวลาที่โชว์ผู้ใช้ (ดู OPENAQ_DISPLAY_LABEL_SHIFT_H)
-        # time/hour_thai คงค่าเดิมไว้ เพราะยังใช้คำนวณภายใน เช่น find_best_time() ที่ต้องตรงกับ latest_time ดิบ
+        # time/hour_thai คงค่าเดิมไว้เป็นเวลาดิบที่ตรงกับ latest_time
         display_time_th = forecast_time_th + pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
         forecast.append({
             "time": forecast_time_th.strftime("%H:%M"),

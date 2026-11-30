@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
   Laugh, Smile, Meh, Frown, Angry, ThermometerSun, Droplets, Wind,
-  MapPin, ChevronDown, TriangleAlert, Info, Sparkles,
+  MapPin, ChevronDown, ChevronRight, TriangleAlert, Info, Sparkles,
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning,
   TrendingUp, TrendingDown, Footprints, Bike, Flame,
 } from "@lucide/vue";
@@ -12,7 +12,7 @@ import {
 } from "../notifications";
 import { riskScoreState, setActivity, ACTIVITY_LEVELS, ACTIVITY_EXAMPLES, computeRiskScore, riskScoreAdvice } from "../riskScore";
 import { provinceState, selectProvince } from "../provinces";
-import { statusClass, severityVar, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Levels";
+import { statusClass, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Levels";
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
 import DailyAdviceCard from "../components/DailyAdviceCard.vue";
 import { t, clock, isEn, localeState, provinceName } from "../i18n";
@@ -279,6 +279,8 @@ const dailySummary = ref({ daily_avg_pm25: null, explanation: "", generated_at_t
 const forecast = ref([]);
 // เส้นเวลา 49 จุด (ย้อนหลัง 24 ชม. + ตอนนี้ + พยากรณ์ 24 ชม.) จาก data.hourly_timeline ใช้กับกราฟรายชั่วโมง
 const hourlyTimeline = ref([]);
+// ชั่วโมงที่ฝุ่นต่ำที่สุด (06:00-20:00) คำนวณที่ backend ด้วย find_best_time() ใน app.py ที่เดียว
+const bestTime = ref(null);
 const chartEl = ref(null);
 const weatherScrollEl = ref(null);
 const highPollutionRisk = ref(false);
@@ -326,10 +328,6 @@ function moodIconFor(status) {
   if (status === "ปานกลาง") return Meh;
   if (status === "เริ่มมีผลกระทบต่อสุขภาพ") return Frown;
   return Angry;
-}
-
-function barColor(pm25) {
-  return `var(${severityVar(pm25)})`;
 }
 
 function activityIconFor(level) {
@@ -516,14 +514,20 @@ function drawWeatherChart(pts) {
     });
 
     // จุดกลมบนเส้นทุกชั่วโมงที่มีค่า จุด "ตอนนี้" และจุดที่เลือกจะใหญ่กว่าจุดอื่น
+    // จุดของชั่วโมงที่ฝุ่นต่ำสุด (ป้าย "ต่ำสุด" ในแถบ) เป็นสีเขียว ขอบสีพื้นการ์ดให้แยกจากเส้นสีส้ม
     pts.forEach((p, i) => {
       const v = p[key];
       if (v == null) return;
+      const isLowest = i === lowestIdx.value;
       const circle = document.createElementNS(ns, "circle");
       circle.setAttribute("cx", xFor(i));
       circle.setAttribute("cy", yFn(v));
-      circle.setAttribute("r", p.is_now || i === selectedIdx.value ? "4" : "2.5");
-      circle.setAttribute("fill", color);
+      circle.setAttribute("r", isLowest || p.is_now || i === selectedIdx.value ? "4" : "2.5");
+      circle.setAttribute("fill", isLowest ? "var(--lowest)" : color);
+      if (isLowest) {
+        circle.setAttribute("stroke", "var(--card)");
+        circle.setAttribute("stroke-width", "1.5");
+      }
       svg.appendChild(circle);
     });
   }
@@ -623,13 +627,10 @@ const updatedLabel = computed(() =>
 );
 const activeLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === current.value.status));
 
-// ช่วงที่อากาศดีที่สุด (ค่าเดียว ไม่ใช่ 3 อันดับ) กรองเฉพาะ 06:00-20:00 ก่อนเรียง
-// ถ้าไม่มีเลยใช้ทั้งหมด
+// ชั่วโมงที่ฝุ่นต่ำที่สุด ใช้ best_time จาก /api/forecast (find_best_time() ใน app.py) ไม่คำนวณซ้ำที่หน้าเว็บ
 const topBestTime = computed(() => {
   if (SAMPLE_EXTRA_CARDS_DATA) return SAMPLE_BEST_TIMES[0] ?? null;
-  const activeHours = forecast.value.filter((f) => f.display_hour_thai >= 6 && f.display_hour_thai <= 20);
-  const pool = activeHours.length > 0 ? activeHours : forecast.value;
-  return [...pool].sort((a, b) => a.pm25 - b.pm25)[0] ?? null;
+  return bestTime.value;
 });
 
 // Personalized Risk Score รวมค่าฝุ่นตอนนี้ กลุ่มเสี่ยง และกิจกรรมที่เลือกบนหน้าเว็บ เป็นคะแนนเดียว 0-100
@@ -650,7 +651,7 @@ const currentRiskAdvice = computed(() =>
 // เพราะ RISK_SCORE_BREAKPOINTS ใน app.py ตั้งไว้ตามขอบเดียวกัน
 const riskLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === currentRiskScore.value.level));
 
-// เหมือน topBestTimes แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
+// เหมือน topBestTime แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
 const bestActivityTimes = computed(() => {
   if (SAMPLE_EXTRA_CARDS_DATA) return (SAMPLE_RISK_TABLE[riskScoreState.activity] ?? SAMPLE_RISK_TABLE["ปานกลาง"]).times;
   if (!riskScoreConfig.value) return [];
@@ -664,6 +665,33 @@ const bestActivityTimes = computed(() => {
     .sort((a, b) => a.riskScore - b.riskScore)
     .slice(0, 3);
 });
+
+// ตำแหน่งของ topBestTime ในแถบรายชั่วโมง (หาเฉพาะหลัง "ตอนนี้" เพราะเวลาเดียวกันมีทั้งข้อมูลย้อนหลังและพยากรณ์)
+const lowestIdx = computed(() => {
+  if (!topBestTime.value) return -1;
+  const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);
+  return hourlyTimeline.value.findIndex((p, i) => i > nowIdx && p.time === topBestTime.value.display_time);
+});
+// ช่องแรกของพรุ่งนี้ในแถบรายชั่วโมง = จุดแรกหลัง "ตอนนี้" ที่ชั่วโมงวนกลับ (ผ่านเที่ยงคืน) -1 = ไม่มี
+// ใช้กับป้าย "พรุ่งนี้" ใต้ช่อง 00:00 และป้ายฝุ่นต่ำสุด ไม่ขึ้นกับนาฬิกาในเครื่องผู้ใช้
+const tomorrowStartIdx = computed(() => {
+  const tl = hourlyTimeline.value;
+  const start = tl.findIndex((p) => p.is_now);
+  if (start < 0) return -1;
+  return tl.findIndex((p, i) => i > start && p.hour_thai < tl[i - 1].hour_thai);
+});
+// ชั่วโมงต่ำสุดเป็นของพรุ่งนี้ไหม (พยากรณ์ 24 ชม. ข้างหน้า เปิดตอนบ่ายมักได้ชั่วโมงของพรุ่งนี้ ป้ายต้องบอก)
+const lowestIsTomorrow = computed(() => tomorrowStartIdx.value > 0 && lowestIdx.value >= tomorrowStartIdx.value);
+// ปุ่ม ⓘ หน้าป้ายฝุ่นต่ำสุด: เปิด/ปิดคำอธิบายเงื่อนไขบนมือถือ (คอมใช้ hover)
+const lowestInfoOpen = ref(false);
+// แตะป้าย "ฝุ่นต่ำสุด" แล้วเลือกชั่วโมงนั้นและเลื่อนแถบไปให้อยู่กลางจอ
+function jumpToLowest() {
+  const i = lowestIdx.value;
+  if (i < 0) return;
+  selectedIdx.value = i;
+  const el = weatherScrollEl.value;
+  if (el) el.scrollTo({ left: Math.max(0, i * WEATHER_POINT_GAP - el.clientWidth / 2 + WEATHER_POINT_GAP), behavior: "smooth" });
+}
 
 const selectedPoint = computed(() => (selectedIdx.value == null ? null : hourlyTimeline.value[selectedIdx.value] || null));
 
@@ -727,6 +755,7 @@ async function loadForecast() {
     currentWeather.value = data.current_weather || {};
     dailySummary.value = data.daily_summary || {};
     forecast.value = data.forecast;
+    bestTime.value = data.best_time ?? null;
     hourlyTimeline.value = data.hourly_timeline || [];
     // เลือกจุด "ตอนนี้" ไว้ตั้งแต่แรก ไม่ปล่อยว่าง กราฟจะได้ไม่มีช่องโล่งรอให้ผู้ใช้กดก่อน
     // ผู้ใช้ยังกดเลือกชั่วโมงอื่นได้ตามปกติ
@@ -985,21 +1014,6 @@ defineExpose({ loadForecast });
           <!-- คำแนะนำวันนี้ แทนประโยค hero-advice เดิมใต้ค่า PM2.5 -->
           <DailyAdviceCard v-if="adviceIds" :ids="adviceIds" :risk-group="riskGroup" />
 
-          <!-- ช่วงเวลาที่ฝุ่นต่ำที่สุด -->
-          <section v-if="SHOW_EXTRA_CARDS" class="card">
-            <div class="card-head">
-              <h2>{{ t('ช่วงเวลาที่ฝุ่นต่ำที่สุด') }}</h2>
-              <span class="card-head-sub">{{ t('24 ชม. ข้างหน้า') }}</span>
-            </div>
-            <div v-if="topBestTime" class="best-single">
-              <span class="best-single-time">{{ clock(topBestTime.display_time) }}</span>
-              <span class="best-pm">
-                <span class="dot" :style="{ background: barColor(topBestTime.pm25) }"></span>{{ topBestTime.pm25 }}
-                <span class="best-unit">µg/m³</span>
-              </span>
-            </div>
-          </section>
-
           <!-- สรุปวันนี้ -->
           <section v-if="SHOW_EXTRA_CARDS" class="card">
             <div class="summary-eyebrow">
@@ -1027,9 +1041,36 @@ defineExpose({ loadForecast });
           <!-- พยากรณ์อากาศรายชั่วโมง: การ์ดกับกราฟเส้น เลื่อนดูได้ทั้งย้อนหลัง 24 ชม. และล่วงหน้า 24 ชม. -->
           <section class="card chart-card">
             <div class="card-head chart-head">
-              <div>
-                <h2>{{ t('พยากรณ์รายชั่วโมง') }}</h2>
-              </div>
+              <h2>{{ t('พยากรณ์รายชั่วโมง') }}</h2>
+              <!-- ช่วงที่ฝุ่นต่ำที่สุดใน 24 ชม. ข้างหน้า (เดิมเป็นการ์ดแยกใต้คำแนะนำวันนี้ ทั้งการ์ดมีข้อมูลบรรทัดเดียว)
+                   อยู่ในแถวหัวการ์ดชิดขวา แตะแล้วเลื่อนแถบไปที่ชั่วโมงนั้น จอแคบตกลงไปบรรทัดใต้หัวข้อ -->
+              <!-- ปุ่ม ⓘ หน้าป้าย บอกเงื่อนไข 06:00-20:00 (ช่องกลางคืนข้างๆ อาจต่ำกว่าแต่ไม่ได้ถูกนับ)
+                   คอม: ชี้เมาส์หรือโฟกัสด้วยคีย์บอร์ด มือถือ: แตะเปิด/ปิด แตะที่อื่นแล้วปิด (blur) -->
+              <span v-if="lowestIdx >= 0" class="lowest-chip-wrap">
+                <button
+                  type="button"
+                  class="lowest-info-btn"
+                  :aria-label="t('เฉพาะช่วง 06:00–20:00 น.')"
+                  :aria-expanded="lowestInfoOpen"
+                  aria-describedby="lowest-chip-tip"
+                  @click="lowestInfoOpen = !lowestInfoOpen"
+                  @blur="lowestInfoOpen = false"
+                >
+                  <Info :size="16" :stroke-width="2" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="lowest-chip"
+                  :aria-label="t('ฝุ่นต่ำสุด {time} · {pm} µg/m³', { time: (lowestIsTomorrow ? t('พรุ่งนี้') + ' ' : '') + clock(topBestTime.display_time), pm: topBestTime.pm25 })"
+                  @click="jumpToLowest"
+                >
+                  <span class="lowest-chip-dot"></span>
+                  <span class="lowest-chip-label">{{ t('ฝุ่นต่ำสุด') }}</span>
+                  <span class="lowest-chip-value"><span v-if="lowestIsTomorrow" class="lowest-chip-day">{{ t('พรุ่งนี้') }}</span>{{ clock(topBestTime.display_time) }}</span>
+                  <ChevronRight :size="16" :stroke-width="2.2" aria-hidden="true" />
+                </button>
+                <span id="lowest-chip-tip" role="tooltip" class="lowest-chip-tip" :class="{ open: lowestInfoOpen }">{{ t('เฉพาะช่วง 06:00–20:00 น.') }}</span>
+              </span>
             </div>
             <div class="weather-scroll" ref="weatherScrollEl">
               <div class="weather-inner" :style="{ width: (hourlyTimeline.length * WEATHER_POINT_GAP + 32) + 'px' }">
@@ -1052,6 +1093,8 @@ defineExpose({ loadForecast });
                     <span class="hour-card-time">{{ point.is_now ? t("ตอนนี้") : point.time }}</span>
                     <component :is="weatherIconFor(point.weather_code)" :size="20" :stroke-width="1.8" class="hour-card-icon" />
                     <span class="hour-card-pm25">{{ point.pm25 ?? "-" }}</span>
+                    <span v-if="i === lowestIdx" class="hour-card-lowest-tag">{{ t('ต่ำสุด') }}</span>
+                    <span v-if="i === tomorrowStartIdx" class="hour-card-day-tag">{{ t('พรุ่งนี้') }}</span>
                   </button>
                 </div>
                 <svg ref="chartEl" class="weather-chart-svg"></svg>
@@ -1219,6 +1262,9 @@ defineExpose({ loadForecast });
   /* สีในกราฟรายชั่วโมง: w-pm25 คือเส้นกราฟ, w-icon คือสีไอคอนอากาศบนการ์ด */
   --w-icon: #3b82f6;
   --w-pm25: #f97316;
+  /* สีเขียวของ "ฝุ่นต่ำสุด" ใช้ชุดเดียวทั้งป้ายหัวการ์ด ป้ายใต้ช่อง และจุดบนกราฟ
+     เข้มพอให้อ่านเป็นตัวหนังสือบนพื้นขาวได้ (--good สว่างจนแสบตา) */
+  --lowest: #15803d;
 
   --hero-bg: #faefc1;
   --hero-ink: #4f3b00;
@@ -1231,6 +1277,7 @@ defineExpose({ loadForecast });
 
   :root[data-theme="dark"] .forecast-page {
     --chip-bg: rgba(255, 255, 255, 0.09);
+    --lowest: #4ade80;
   }
 
 
@@ -1438,15 +1485,6 @@ defineExpose({ loadForecast });
 .best-time { flex: 1; font-size: 1.05rem; font-weight: 600; }
 .best-pm { display: inline-flex; align-items: center; font-size: 0.95rem; }
 .best-unit { color: var(--muted); font-size: 0.8rem; margin-left: 4px; }
-.best-single {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 0 2px;
-  margin-top: 4px;
-  border-top: 1px solid var(--line);
-}
-.best-single-time { font-size: 1.3rem; font-weight: 700; }
 
 /* กราฟพยากรณ์อากาศ (การ์ด + เส้น) */
 .chart-head { padding-bottom: 12px; }
@@ -1485,13 +1523,53 @@ defineExpose({ loadForecast });
 .hour-card-time { font-size: 0.72rem; color: var(--muted); }
 .hour-card-icon { color: var(--w-icon); }
 .hour-card-pm25 { font-size: 1rem; font-weight: 600; }
+/* ชั่วโมงที่ฝุ่นต่ำที่สุด: ป้าย "ต่ำสุด" ใต้ตัวเลข แบบเดียวกับป้าย "พรุ่งนี้" (ไม่มีกรอบ) */
+.hour-card-lowest-tag { font-size: 0.65rem; font-weight: 700; color: var(--lowest); line-height: 1; }
+.hour-card-day-tag { font-size: 0.65rem; font-weight: 700; color: var(--accent); line-height: 1; }
+.chart-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
+.lowest-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px;
+  padding: 4px 8px 4px 12px; border: 0; border-radius: 18px;
+  background: color-mix(in srgb, var(--lowest) 12%, transparent); color: var(--ink);
+  font: inherit; font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+}
+.lowest-chip:hover { background: color-mix(in srgb, var(--lowest) 20%, transparent); }
+.lowest-chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--lowest); }
+.lowest-chip-label { color: var(--muted); }
+.lowest-chip-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+/* ช่องว่างหลัง "พรุ่งนี้" ใช้ margin เพราะ Vue ตัดช่องว่างท้าย element ใน template ทิ้ง */
+.lowest-chip-day { margin-right: 0.35em; }
+.lowest-chip svg { color: var(--muted); }
+.lowest-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lowest-chip-wrap { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+.lowest-info-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.lowest-info-btn:hover, .lowest-info-btn[aria-expanded="true"] { color: var(--ink); background: var(--track); }
+.lowest-info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lowest-chip-tip {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 5;
+  width: max-content; white-space: nowrap; padding: 8px 11px; border-radius: 10px;
+  background: var(--card); color: var(--muted); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.45;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.lowest-chip-tip::before {
+  content: ""; position: absolute; left: 13px; top: -5px; width: 10px; height: 10px;
+  background: var(--card); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: rotate(45deg);
+}
+/* ชี้เมาส์ได้จริงเท่านั้น (มือถือแตะแล้ว :hover ค้าง) หรือโฟกัสด้วยคีย์บอร์ด */
+@media (hover: hover) { .lowest-info-btn:hover ~ .lowest-chip-tip { opacity: 1; transform: none; } }
+.lowest-info-btn:focus-visible ~ .lowest-chip-tip, .lowest-chip-tip.open { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .lowest-chip-tip { transition: none; } }
 
 .weather-chart-svg { display: block; margin-top: 4px; }
 .weather-chart-svg :deep(.axis-label) { font-size: 9px; fill: var(--muted); }
-.weather-chart-svg :deep(.now-line) { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.weather-chart-svg :deep(.now-line) { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.55; }
 .weather-chart-svg :deep(.thr-grid-line) { stroke: var(--w-pm25); stroke-width: 1; opacity: 0.25; stroke-dasharray: 2 3; }
 .weather-chart-svg :deep(.past-band) { fill: var(--track); opacity: 0.55; }
-.weather-chart-svg :deep(.past-label) { font-size: 8px; fill: var(--muted); }
+.weather-chart-svg :deep(.past-label) { font-size: 10px; font-weight: 600; fill: var(--muted); }
 
 .chart-foot {
   display: flex;

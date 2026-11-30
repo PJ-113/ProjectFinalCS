@@ -134,6 +134,8 @@ export default {
   'เลือกจังหวัด': 'Choose province',
   'ค้นหาจังหวัด': 'Search provinces',
   'ไม่พบจังหวัดที่ค้นหา': 'No matching province',
+  'กำลังโหลดรายชื่อจังหวัด…': 'Loading provinces…',
+  'โหลดรายชื่อจังหวัดไม่ได้': "Couldn't load the province list.",
 
   // ===== หน้าพยากรณ์ (DashboardMap) =====
   'พยากรณ์ PM2.5': 'PM2.5 forecast',
@@ -155,8 +157,10 @@ export default {
   'ความชื้น': 'Humidity',
   'ลม': 'Wind',
   'กม./ชม.': 'km/h',
-  'ช่วงเวลาที่ฝุ่นต่ำที่สุด': 'Lowest PM2.5 time',
-  '24 ชม. ข้างหน้า': 'Next 24 h',
+  'ฝุ่นต่ำสุด {time} · {pm} µg/m³': 'Lowest PM2.5 {time} · {pm} µg/m³',
+  'ต่ำสุด': 'Lowest',
+  'ฝุ่นต่ำสุด': 'Lowest PM2.5',
+  'เฉพาะช่วง 06:00–20:00 น.': 'Only 06:00–20:00',
   'สรุปวันนี้ · อัปเดต {time}': "Today's summary · updated {time}",
   'สรุปวันนี้': "Today's summary",
   'µg/m³ ค่าเฉลี่ยพยากรณ์ 24 ชม.': 'µg/m³ 24-hour forecast average',
@@ -196,7 +200,7 @@ export default {
   // ===== การ์ดคำแนะนำวันนี้ (DailyAdviceCard.vue) =====
   'คำแนะนำวันนี้': "Today's advice",
   'สำหรับกลุ่ม{group}': 'For: {group}',
-  'ปกติ — ไม่มีข้อควรระวังพิเศษ': 'All clear — no special precautions',
+  'ปกติ — ไม่มีอะไรต้องระวังเป็นพิเศษ': 'All clear — nothing special to watch out for',
   'คำแนะนำ แตะเพื่อดูรายละเอียด': 'Advice — tap for details',
   'สวมหน้ากาก': 'Wear a mask',
   'หน้ากาก N95': 'N95 mask',

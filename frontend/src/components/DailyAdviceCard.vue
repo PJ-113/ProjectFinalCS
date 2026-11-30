@@ -61,7 +61,7 @@ const detail = computed(() => items.value[Math.min(picked.value, items.value.len
 
     <div v-if="items.length === 0" class="advice-ok">
       <span class="advice-ok-circle" aria-hidden="true"><Check :size="26" :stroke-width="2.5" /></span>
-      <span class="advice-ok-text">{{ t("ปกติ — ไม่มีข้อควรระวังพิเศษ") }}</span>
+      <span class="advice-ok-text">{{ t("ปกติ — ไม่มีอะไรต้องระวังเป็นพิเศษ") }}</span>
     </div>
 
     <template v-else>
