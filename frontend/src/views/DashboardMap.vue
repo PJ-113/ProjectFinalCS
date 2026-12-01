@@ -8,7 +8,7 @@ import {
 } from "@lucide/vue";
 import {
   fetchForecast, fetchCurrentPm25, formatCardTime,
-  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage,
+  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage, riskJump,
 } from "../notifications";
 import { riskScoreState, setActivity, ACTIVITY_LEVELS, ACTIVITY_EXAMPLES, computeRiskScore, riskScoreAdvice } from "../riskScore";
 import { provinceState, selectProvince } from "../provinces";
@@ -294,6 +294,8 @@ const minRiskHorizonPm25 = ref(null);
 const minRiskHorizonDisplayTime = ref(null);
 // คำเตือนฝุ่นสูงแบบรวม แทนแบนเนอร์ riskImminent กับ highPollutionRisk ที่เคยขึ้นคู่กัน
 const riskAlert = ref(null);
+// horizon ที่เกินระดับปลอดภัยของกลุ่มผู้ใช้ (risk_horizons จาก /api/forecast ตัดสินจากขอบบน P95 ไม่ใช่ค่าที่โชว์)
+const riskHorizonSet = ref(new Set());
 const trendDirection = ref(null);
 const trendPeriod = ref(null);
 // สถานะข้อมูลที่ใช้พยากรณ์ (data_quality จาก /api/forecast) target_stale = ค่าล่าสุดของจังหวัดนี้เก่ากว่า 6 ชม.
@@ -519,12 +521,16 @@ function drawWeatherChart(pts) {
       const v = p[key];
       if (v == null) return;
       const isLowest = i === lowestIdx.value;
+      // ช่วงเสี่ยงเป็นสีแดง (--danger) ไม่ใช่ส้ม เพราะเส้นกราฟเป็นสีส้มอยู่แล้ว ถ้าชั่วโมงเดียวกันเป็นทั้งต่ำสุดและเสี่ยง
+      // (ทั้งวันเสี่ยงหมด) ให้สีเสี่ยงชนะ เรื่องความปลอดภัยสำคัญกว่า ป้ายใต้ช่องยังขึ้นทั้งคู่
+      const isRisk = riskIdxSet.value.has(i);
+      const marked = isLowest || isRisk;
       const circle = document.createElementNS(ns, "circle");
       circle.setAttribute("cx", xFor(i));
       circle.setAttribute("cy", yFn(v));
-      circle.setAttribute("r", isLowest || p.is_now || i === selectedIdx.value ? "4" : "2.5");
-      circle.setAttribute("fill", isLowest ? "var(--lowest)" : color);
-      if (isLowest) {
+      circle.setAttribute("r", marked || p.is_now || i === selectedIdx.value ? "4" : "2.5");
+      circle.setAttribute("fill", isRisk ? "var(--danger)" : isLowest ? "var(--lowest)" : color);
+      if (marked) {
         circle.setAttribute("stroke", "var(--card)");
         circle.setAttribute("stroke-width", "1.5");
       }
@@ -672,6 +678,18 @@ const lowestIdx = computed(() => {
   const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);
   return hourlyTimeline.value.findIndex((p, i) => i > nowIdx && p.time === topBestTime.value.display_time);
 });
+// ช่องในแถบรายชั่วโมงที่เป็นช่วงเสี่ยงของกลุ่มผู้ใช้ (CHANGELOG 304) ใช้ติดป้าย "เสี่ยง" และทำจุดบนกราฟเป็นสีแดง
+// เดิมกดลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" มาถึงกราฟแล้วไม่มีอะไรบอกว่าช่องไหนเสี่ยง
+// ทำเครื่องหมายที่ช่อง ไม่เปลี่ยนสีตัวเลข เพราะเสี่ยงตัดสินจากขอบบน P95 ตัวเลขที่โชว์ (ค่ากลาง) อาจไม่ได้สูงกว่าช่องข้างๆ
+// ไม่นับจุดเติมช่องว่าง (is_gap_fill) เพราะเป็นอดีต ส่วน "ตอนนี้" นับเมื่อคำเตือนบอกว่าเกินอยู่แล้วตอนนี้
+const riskIdxSet = computed(() => {
+  const set = new Set();
+  hourlyTimeline.value.forEach((p, i) => {
+    const forecastRisk = p.is_forecast && !p.is_gap_fill && riskHorizonSet.value.has(p.horizon);
+    if (forecastRisk || (p.is_now && riskAlert.value?.now)) set.add(i);
+  });
+  return set;
+});
 // ช่องแรกของพรุ่งนี้ในแถบรายชั่วโมง = จุดแรกหลัง "ตอนนี้" ที่ชั่วโมงวนกลับ (ผ่านเที่ยงคืน) -1 = ไม่มี
 // ใช้กับป้าย "พรุ่งนี้" ใต้ช่อง 00:00 และป้ายฝุ่นต่ำสุด ไม่ขึ้นกับนาฬิกาในเครื่องผู้ใช้
 const tomorrowStartIdx = computed(() => {
@@ -692,6 +710,32 @@ function jumpToLowest() {
   const el = weatherScrollEl.value;
   if (el) el.scrollTo({ left: Math.max(0, i * WEATHER_POINT_GAP - el.clientWidth / 2 + WEATHER_POINT_GAP), behavior: "smooth" });
 }
+
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน (CHANGELOG 303): เลื่อนลงมาที่การ์ดรายชั่วโมง
+// แล้วเลือกช่องแรกของช่วงเสี่ยงถัดไป ช่วงที่เป็นของพรุ่งนี้ต้องหาหลังช่อง 00:00 เพราะเวลาเดียวกันมีทั้งวันนี้ (อดีต) และพรุ่งนี้
+function jumpToLaterRisk() {
+  const el = weatherScrollEl.value;
+  if (!el) return;
+  el.closest(".card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const period = riskAlert.value?.later_periods?.[0];
+  if (!period) return;
+  const tl = hourlyTimeline.value;
+  const nowIdx = tl.findIndex((p) => p.is_now);
+  const from = period.start_tomorrow && tomorrowStartIdx.value > 0 ? tomorrowStartIdx.value : nowIdx + 1;
+  const i = tl.findIndex((p, idx) => idx >= from && p.time === period.start_display_time);
+  if (i < 0) return;
+  selectedIdx.value = i;
+  el.scrollTo({ left: Math.max(0, i * WEATHER_POINT_GAP - el.clientWidth / 2 + WEATHER_POINT_GAP), behavior: "smooth" });
+}
+
+// กดลิงก์จากกระดิ่ง: รอให้ข้อมูลของจังหวัดที่เลือกโหลดและการ์ดแสดงแล้วค่อยเลื่อน
+// (ถ้าอยู่หน้านี้และจังหวัดตรงกันอยู่แล้วเลื่อนได้ทันที ไม่งั้น onContentEntered() จัดการ)
+function handleRiskJump() {
+  if (!riskJump.pending || state.value !== "content" || provinceInfo.value.en !== provinceState.selected) return;
+  riskJump.pending = false;
+  jumpToLaterRisk();
+}
+watch(() => riskJump.pending, handleRiskJump);
 
 const selectedPoint = computed(() => (selectedIdx.value == null ? null : hourlyTimeline.value[selectedIdx.value] || null));
 
@@ -769,6 +813,7 @@ async function loadForecast() {
     minRiskHorizonPm25.value = data.min_risk_horizon_pm25 ?? null;
     minRiskHorizonDisplayTime.value = data.min_risk_horizon_display_time ?? null;
     riskAlert.value = data.risk_alert ?? null;
+    riskHorizonSet.value = new Set(data.risk_horizons || []);
     trendDirection.value = data.trend_direction ?? null;
     trendPeriod.value = data.trend_period ?? null;
     dataQuality.value = data.data_quality || { target_stale: false, target_age_hours: 0 };
@@ -791,6 +836,7 @@ function onContentEntered() {
   if (state.value === "content") {
     drawWeatherChart(hourlyTimeline.value);
     scrollToNow();
+    handleRiskJump();
   }
 }
 
@@ -920,6 +966,9 @@ defineExpose({ loadForecast });
             <div>
               <div class="banner-title">{{ riskAlertText.title }}</div>
               <div class="banner-text">{{ riskAlertText.sub }}</div>
+              <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="jumpToLaterRisk">
+                {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+              </button>
               <div class="banner-note">{{ t(RISK_ALERT_NOTE) }}</div>
             </div>
           </div>
@@ -1094,6 +1143,7 @@ defineExpose({ loadForecast });
                     <component :is="weatherIconFor(point.weather_code)" :size="20" :stroke-width="1.8" class="hour-card-icon" />
                     <span class="hour-card-pm25">{{ point.pm25 ?? "-" }}</span>
                     <span v-if="i === lowestIdx" class="hour-card-lowest-tag">{{ t('ต่ำสุด') }}</span>
+                    <span v-if="riskIdxSet.has(i)" class="hour-card-risk-tag">{{ t('เสี่ยง') }}</span>
                     <span v-if="i === tomorrowStartIdx" class="hour-card-day-tag">{{ t('พรุ่งนี้') }}</span>
                   </button>
                 </div>
@@ -1526,7 +1576,7 @@ defineExpose({ loadForecast });
 /* ชั่วโมงที่ฝุ่นต่ำที่สุด: ป้าย "ต่ำสุด" ใต้ตัวเลข แบบเดียวกับป้าย "พรุ่งนี้" (ไม่มีกรอบ) */
 .hour-card-lowest-tag { font-size: 0.65rem; font-weight: 700; color: var(--lowest); line-height: 1; }
 .hour-card-day-tag { font-size: 0.65rem; font-weight: 700; color: var(--accent); line-height: 1; }
-.chart-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
+.hour-card-risk-tag { font-size: 0.65rem; font-weight: 700; color: var(--danger); line-height: 1; }.chart-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
 .lowest-chip {
   display: inline-flex; align-items: center; gap: 6px; min-height: 36px;
   padding: 4px 8px 4px 12px; border: 0; border-radius: 18px;

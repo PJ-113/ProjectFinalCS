@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { BellOff } from '@lucide/vue'
 import { authState } from '../auth'
 import { provinceState } from '../provinces'
-import { notificationHistory, fetchNotificationHistory, summarizeHistoryItem, formatCardTime } from '../notifications'
+import { notificationHistory, fetchNotificationHistory, summarizeHistoryItem, historyTimeLabel } from '../notifications'
 import PushPrompt from '../components/PushPrompt.vue'
 import { t, provinceName as provinceLabel } from '../i18n'
 
@@ -35,7 +35,8 @@ const provinceName = computed(
 const items = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
-    timeLabel: formatCardTime(item.recorded_at_th),
+    // "พยากรณ์เมื่อ" เฉพาะรายการที่มาจากผลพยากรณ์ ดู historyTimeLabel() (CHANGELOG 303)
+    timeLabel: historyTimeLabel(item),
     summary: summarizeHistoryItem(item),
   })),
 )

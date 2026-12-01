@@ -93,3 +93,22 @@ body {
     box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
   }
 
+
+/* ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง ›" ในคำเตือนฝุ่นสูง (CHANGELOG 303) ใช้ทั้งแบนเนอร์หน้าแรกและกระดิ่ง
+   จึงวางไว้ที่นี่ที่เดียว เป็น button แต่หน้าตาเป็นลิงก์ สีตามกล่องเตือน */
+.risk-later-link {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.risk-later-link:hover { opacity: 0.8; }
+.risk-later-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }

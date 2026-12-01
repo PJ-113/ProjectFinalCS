@@ -1362,6 +1362,21 @@ def migrate_daily_nlg_risk_group():
 migrate_daily_nlg_risk_group()
 
 
+def migrate_daily_nlg_inputs_column():
+    # เก็บสิ่งที่ส่งให้ Gemini ตอนสร้างสรุปแต่ละแถว (ปัจจัย SHAP 3 อันดับ แนวโน้ม ข้อความที่ถูกปัดตก)
+    # ไว้ตรวจย้อนหลังว่าสาเหตุในข้อความมาจากโมเดลจริง ดู generate_daily_nlg_explanation(details=...)
+    # nullable เพราะแถวก่อน CHANGELOG 301 ไม่ได้เก็บไว้ ย้อนเติมไม่ได้
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("ALTER TABLE daily_nlg_log ADD COLUMN IF NOT EXISTS nlg_inputs JSONB")
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+migrate_daily_nlg_inputs_column()
+
+
 def migrate_province_column():
     
     tables = {
@@ -1745,6 +1760,14 @@ def _fallback_message(level):
 _NLG_DISALLOWED_CHAR_RE = re.compile(r"[^฀-๿0-9\s.,\"'()\-%:“”‘’–]")
 # คำที่ไม่ใช่ภาษาไทยแต่ยอมให้มี (ตัดออกก่อนตรวจ) ถ้า prompt จะให้พูดคำอื่นอีกให้เพิ่มตรงนี้
 _NLG_ALLOWED_FOREIGN_TOKENS = ("PM2.5", "N95")
+# ตัวเลขที่ยอมให้มีในข้อความ นอกจากค่าเฉลี่ยของวัน: เป็นตัวเลขที่ prompt ใส่ให้เอง Gemini ยกไปใช้ได้
+# "24 ชั่วโมง" จาก _trend_fact_th() และ "3/6/12/24 ชั่วโมง" จาก _FACTOR_NARRATIVE_TH
+# ตัวเลขอื่นแปลว่าเขียนเอง (อาจผิด) หรือ token หลุด เคยเจอ "เปิดรับ1ลม" (2026-10-19 ร้อยเอ็ด)
+# ถ้าเพิ่มตัวเลขใน prompt หรือคำอธิบายปัจจัย ต้องเพิ่มที่นี่ด้วย
+_NLG_ALLOWED_NUMBERS = (3, 6, 12, 24)
+# ค่าเฉลี่ยที่เขียนต่างจากค่าจริงไม่เกินเท่านี้ยังผ่าน (เช่น ปัด 16.8 เป็น 17)
+_NLG_AVG_NUMBER_TOLERANCE = 0.5
+_NLG_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
 
 def _has_disallowed_chars(message_text):
@@ -1752,6 +1775,21 @@ def _has_disallowed_chars(message_text):
     for token in _NLG_ALLOWED_FOREIGN_TOKENS:
         text = text.replace(token, "")
     return _NLG_DISALLOWED_CHAR_RE.search(text) is not None
+
+
+def _has_unexpected_number(message_text, predicted_pm25):
+    """มีตัวเลขที่ไม่ใช่ค่าเฉลี่ยของวันและไม่อยู่ใน _NLG_ALLOWED_NUMBERS ไหม (\\d ของ Python รวมเลขไทยด้วย)"""
+    text = message_text
+    for token in _NLG_ALLOWED_FOREIGN_TOKENS:
+        text = text.replace(token, "")
+    for match in _NLG_NUMBER_RE.findall(text):
+        value = float(match)
+        if value in _NLG_ALLOWED_NUMBERS:
+            continue
+        if abs(value - predicted_pm25) <= _NLG_AVG_NUMBER_TOLERANCE:
+            continue
+        return True
+    return False
 
 
 def validate_health_message(message_text, predicted_pm25, risk_group="ทั่วไป", trend=("flat", None)):
@@ -1768,6 +1806,9 @@ def validate_health_message(message_text, predicted_pm25, risk_group="ทั่�
 
     # มีตัวอักษรนอก whitelist แปลว่า token หลุด ดู _NLG_DISALLOWED_CHAR_RE
     if _has_disallowed_chars(message_text):
+        return False, actual_level, _fallback_message(actual_level)
+    # ตัวเลขที่ระบบไม่ได้ให้ไป (เขียนเองหรือ token หลุด) ดู _NLG_ALLOWED_NUMBERS
+    if _has_unexpected_number(message_text, predicted_pm25):
         return False, actual_level, _fallback_message(actual_level)
 
     mentioned_levels = _mentioned_levels(message_text)
@@ -1836,38 +1877,57 @@ _FEATURE_NAME_TH = {
     "nb_trend_12h": "แนวโน้มฝุ่นของจังหวัดข้างเคียง",
 }
 
-# คำอธิบายของแต่ละคู่ (feature, ทิศทาง SHAP) สำหรับ /api/forecast/shap เล่าเป็นปรากฏการณ์แทนชื่อ feature ดิบ
-# อย่าง "pm25_lag_3" ให้คนทั่วไปอ่านรู้เรื่องเหมือนข้อความสรุปรายวัน
-# เขียนเฉพาะคู่ที่มีเหตุผลทางอุตุนิยมวิทยาชัดเจน อิงทิศทางเดียวกับ METEOROLOGICAL_HYPOTHESES
-# ใน scripts/evaluation/shap_analysis.py ที่เช็คกับข้อมูลจริงแล้ว ตัวที่ยังไม่มีเหตุผลยืนยัน (temp, wind_dir,
-# lat/lon, roll_std) ใช้ชื่อจาก _FEATURE_NAME_TH แทน ไม่เดาเหตุผลมาเขียนให้ดูมั่นใจ
+# คำอธิบายของแต่ละคู่ (feature, ทิศทาง SHAP) ใช้ทั้ง /api/forecast/shap และสรุปวันนี้ เล่าเป็นปรากฏการณ์แทนชื่อ
+# feature ดิบอย่าง "pm25_lag_3" คู่ที่ไม่มีในตาราง (wind_dir, lat/lon, roll_std, temp ฝั่ง down) ใช้ชื่อจาก
+# _FEATURE_NAME_TH แทน ไม่เดาเหตุผลมาเขียนให้ดูมั่นใจ
+# เดิมเขียนตาม METEOROLOGICAL_HYPOTHESES ใน shap_analysis.py (สมมติฐานที่ตั้งไว้ก่อน) ซึ่งความชื้นไม่ตรงกับ
+# ที่โมเดลเรียนรู้จริง ตอนนี้ใช้ทิศทางที่วัดจากโมเดลแทน (ดูคอมเมนต์ถัดไป)
+# ทิศทางมาจากเครื่องหมาย SHAP: "up" = ปัจจัยนี้ดันค่าพยากรณ์ให้สูงขึ้น "down" = ดันให้ต่ำลง (เทียบกับค่าเฉลี่ยของโมเดล ไม่ใช่การเปลี่ยนแปลงตามเวลา)
+# จึงเขียนเป็น "สภาพ" (ลมอ่อน, ความชื้นต่ำ) ไม่ใช้คำว่า "ขึ้น/ลดลง" ยกเว้น nb_trend_12h ที่เป็นแนวโน้มจริง
+# เดิมใช้คำเชิงเวลา แล้ว Gemini เขียนต่อเป็น "การเผาที่ลดลง" หรือ "ลมพัดแรงขึ้น" ทั้งที่ไม่มีข้อมูลการเปลี่ยนแปลง
+#
+# ค่าของปัจจัยกับเครื่องหมาย SHAP สัมพันธ์กันอย่างไร วัดจากชุดทดสอบ (h=1/6/12/24 ทั้ง LGB/XGB, CHANGELOG 306)
+# ด้วย scripts/diagnostics/check_nlg_factor_directions.py ถ้า retrain โมเดล ต้องรันใหม่แล้วแก้ตารางนี้ตาม
+# เคยผิด 2 ข้อ: ความชื้น (ดันฝุ่นขึ้นตอนความชื้น "ต่ำ" แต่เดิมเขียนว่าความชื้นสูง) และฝุ่นเมื่อวาน
+# (ดันขึ้นตอน "เมื่อวานสูง" แต่เดิมเขียนว่าวันนี้สูงกว่าเมื่อวาน)
+#
+# ฝุ่น 3/6/12 ชม.ก่อน และค่าเฉลี่ย 6/24 ชม. ไม่บอกทิศทาง: โมเดลทาย residual และค่าฝุ่นย้อนหลังเกี่ยวกันมาก
+# SHAP จึงแบ่งผลหักล้างกัน (ฝุ่น 3/6/12 ชม.ก่อนดันขึ้นตอนค่าตอนนั้น "ต่ำ" เพราะชั่วโมงล่าสุดรับส่วนบวกไปแล้ว
+# ค่าเฉลี่ยกลับทิศตาม horizon) แปลทีละตัวเป็นประโยคจะไม่ตรงความจริง
+# ตารางนี้ใช้ทั้งสรุปวันนี้ (h=12) และแผง SHAP รายชั่วโมง (/api/forecast/shap ทุก horizon) จึงต้องจริงทุก horizon
+# ผู้ใช้เลือกให้ยังอยู่ใน 3 อันดับแรก แต่ไม่บอกทิศทาง แทนการข้ามไปใช้ปัจจัยอันดับถัดไป
+# ตัวเลข 3/6/12/24 ที่อยู่ในข้อความเหล่านี้ต้องอยู่ใน _NLG_ALLOWED_NUMBERS ด้วย
 _FACTOR_NARRATIVE_TH = {
-    ("pm25_lag_1", "up"): "ค่าฝุ่นชั่วโมงที่แล้วยังอยู่ในระดับสูง",
-    ("pm25_lag_1", "down"): "ค่าฝุ่นชั่วโมงที่แล้วเริ่มลดลง",
-    ("pm25_lag_3", "up"): "ฝุ่นสะสมต่อเนื่องในช่วง 3 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_3", "down"): "ฝุ่นลดลงต่อเนื่องในช่วง 3 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_6", "up"): "ฝุ่นสะสมต่อเนื่องตลอดช่วง 6 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_6", "down"): "ฝุ่นลดลงต่อเนื่องตลอดช่วง 6 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_12", "up"): "แนวโน้มฝุ่นสูงต่อเนื่องมาตั้งแต่ 12 ชั่วโมงก่อน",
-    ("pm25_lag_12", "down"): "แนวโน้มฝุ่นลดลงต่อเนื่องมาตั้งแต่ 12 ชั่วโมงก่อน",
-    ("pm25_lag_24", "up"): "ฝุ่นสูงกว่าช่วงเวลาเดียวกันของเมื่อวาน",
-    ("pm25_lag_24", "down"): "ฝุ่นต่ำกว่าช่วงเวลาเดียวกันของเมื่อวาน",
-    ("pm25_roll_mean_6", "up"): "ค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุดอยู่ในระดับสูง",
-    ("pm25_roll_mean_6", "down"): "ค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุดอยู่ในระดับต่ำ",
-    ("pm25_roll_mean_24", "up"): "ค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุดอยู่ในระดับสูง",
-    ("pm25_roll_mean_24", "down"): "ค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุดอยู่ในระดับต่ำ",
-    ("wind_speed", "down"): "ลมพัดแรงขึ้น ช่วยระบายฝุ่น",
-    ("wind_speed", "up"): "ลมอ่อน อากาศนิ่ง ฝุ่นสะสมมากขึ้น",
-    ("precipitation", "down"): "มีฝนตกในพื้นที่ ช่วยชะล้างฝุ่นออกจากอากาศ",
+    ("pm25_lag_1", "up"): "ค่าฝุ่นชั่วโมงล่าสุดอยู่ในระดับสูง",
+    ("pm25_lag_1", "down"): "ค่าฝุ่นชั่วโมงล่าสุดอยู่ในระดับต่ำ",
+    ("pm25_lag_3", "up"): "ข้อมูลค่าฝุ่นในช่วง 3 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_3", "down"): "ข้อมูลค่าฝุ่นในช่วง 3 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_6", "up"): "ข้อมูลค่าฝุ่นในช่วง 6 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_6", "down"): "ข้อมูลค่าฝุ่นในช่วง 6 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_12", "up"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_12", "down"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
+    ("pm25_lag_24", "up"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับสูง",
+    ("pm25_lag_24", "down"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับต่ำ",
+    ("pm25_roll_mean_6", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
+    ("pm25_roll_mean_6", "down"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
+    ("pm25_roll_mean_24", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุด",
+    ("pm25_roll_mean_24", "down"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุด",
+    # ("temp", "down") ไม่ใส่: ตอนดันลง อุณหภูมิสูงหรือต่ำปนกัน (54-70% สูงกว่า median) ใช้ชื่อปัจจัยแทน
+    ("temp", "up"): "อากาศเย็น",
+    ("wind_speed", "up"): "ลมอ่อน อากาศนิ่ง",
+    ("wind_speed", "down"): "ลมพัดแรง ช่วยระบายฝุ่น",
     ("precipitation", "up"): "อากาศแห้ง ไม่มีฝนช่วยชะล้างฝุ่น",
+    ("precipitation", "down"): "มีฝนตกในพื้นที่ ช่วยชะล้างฝุ่นออกจากอากาศ",
     ("pressure", "up"): "ความกดอากาศสูง อากาศปิด กักฝุ่นไว้ใกล้พื้น",
-    ("pressure", "down"): "ความกดอากาศต่ำ อากาศถ่ายเทดีขึ้น",
-    ("humidity", "up"): "ความชื้นสูงและอากาศนิ่ง ฝุ่นจับตัวหนาแน่นขึ้น",
-    ("humidity", "down"): "อากาศแห้งขึ้น ฝุ่นในอากาศเจือจางลง",
-    ("fire_hotspot_count_100km_24h", "up"): "พบจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงหนาแน่นขึ้น",
-    ("fire_hotspot_count_100km_24h", "down"): "จุดความร้อนจากการเผาในพื้นที่ใกล้เคียงลดลง",
-    ("nb_trend_12h", "up"): "ฝุ่นจากจังหวัดข้างเคียงมีแนวโน้มเพิ่มขึ้น กำลังเคลื่อนเข้าพื้นที่",
-    ("nb_trend_12h", "down"): "ฝุ่นจากจังหวัดข้างเคียงมีแนวโน้มลดลง",
+    ("pressure", "down"): "ความกดอากาศต่ำ อากาศถ่ายเทได้ดี",
+    ("humidity", "up"): "อากาศแห้ง ความชื้นต่ำ",
+    ("humidity", "down"): "ความชื้นในอากาศสูง",
+    ("fire_hotspot_count_100km_24h", "up"): "พบจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงจำนวนมาก",
+    ("fire_hotspot_count_100km_24h", "down"): "มีจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงน้อย",
+    # ตัวเดียวที่เป็นแนวโน้มตามเวลาจริง (ค่าเปลี่ยนของจังหวัดข้างเคียงใน 12 ชม.) จึงใช้คำว่าเพิ่มขึ้น/ลดลงได้
+    # ไม่เขียนว่า "กำลังเคลื่อนเข้าพื้นที่" แบบเดิม เพราะเป็นการเดาว่าฝุ่นเคลื่อนมา ไม่ได้มาจากข้อมูล
+    ("nb_trend_12h", "up"): "ฝุ่นในจังหวัดใกล้เคียงกำลังเพิ่มขึ้น",
+    ("nb_trend_12h", "down"): "ฝุ่นในจังหวัดใกล้เคียงกำลังลดลง",
 }
 
 
@@ -1960,15 +2020,22 @@ _NLG_SYSTEM_PROMPT = (
     "คุณเป็นผู้ช่วยอธิบายค่าพยากรณ์คุณภาพอากาศ PM2.5 ให้ประชาชนทั่วไปฟัง ตอบเป็นภาษาไทยเท่านั้น "
     "ความยาวไม่เกิน 2-3 ประโยค กระชับ เข้าใจง่าย ห้ามใช้ศัพท์เทคนิคหรือชื่อโมเดล/ฟีเจอร์ตรงๆ "
     "(ห้ามพูดคำว่า SHAP, feature, lag, rolling, โมเดล) ให้อธิบายด้วยภาษาที่คนทั่วไปคุ้นเคยแทน "
-    "ห้ามวินิจฉัยโรคหรือให้คำแนะนำเชิงคลินิกใดๆ ให้แนะนำเฉพาะการวางแผนกิจกรรมกลางแจ้งตามระดับฝุ่นเท่านั้น"
+    "ห้ามวินิจฉัยโรคหรือให้คำแนะนำเชิงคลินิกใดๆ ให้แนะนำเฉพาะการวางแผนกิจกรรมกลางแจ้งตามระดับฝุ่นเท่านั้น "
+    'เรียกผู้อ่านว่า "คุณ" เท่านั้น ห้ามใช้ "ท่าน" และลงท้ายข้อความด้วย "ครับ"'
 )
 
 def _feature_name_th(feature_name):
     return _FEATURE_NAME_TH.get(feature_name, feature_name)
 
 
+def _top_shap_factors(shap_pairs, limit=3):
+    """ปัจจัยที่ส่งเข้า prompt สรุปวันนี้ ใช้ทั้งตอนสร้าง prompt และตอนเก็บลง daily_nlg_log.nlg_inputs
+    จะได้เป็นชุดเดียวกันเสมอ"""
+    return (shap_pairs or [])[:limit]
+
+
 def _format_shap_factor_lines(shap_pairs, limit=3):
-    top_factors = (shap_pairs or [])[:limit]
+    top_factors = _top_shap_factors(shap_pairs, limit)
     if not top_factors:
         return "- ไม่มีข้อมูลปัจจัยเพิ่มเติมสำหรับรอบนี้"
     return "\n".join(
@@ -2001,6 +2068,8 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f"(1) สถานการณ์วันนี้ (ระดับคุณภาพอากาศ) และแนวโน้มตามข้อเท็จจริงที่ให้ไว้ข้างต้นเป๊ะๆ ห้ามเปลี่ยนทิศทาง"
         f"แนวโน้มเอง ห้ามพูดตัวเลขค่าเฉลี่ย {daily_avg_pm25} ซ้ำอีก (มีตัวเลขแสดงแยกไว้บนหน้าจออยู่แล้ว ไม่ต้องย้ำ) "
         f"(2) สาเหตุหลักโดยอ้างอิงจากปัจจัยที่ให้มาข้างต้นเท่านั้น ห้ามเดาสาเหตุเอง "
+        f"ห้ามระบุช่วงเวลาของวัน (เช่น ช่วงเช้า ช่วงบ่าย ช่วงเย็น กลางคืน) เว้นแต่ข้อเท็จจริงด้านบนระบุไว้ "
+        f"ปัจจัยที่ไม่ได้บอกว่าสูง ต่ำ เพิ่มขึ้น หรือลดลง ให้กล่าวถึงตามที่เขียนไว้ ห้ามสรุปทิศทางเอง "
         f"(3) คำแนะนำโดย{tone} "
         f'ต้องใช้คำว่า "{status}" ตรงๆ ในส่วน (1) อย่างน้อยหนึ่งครั้งเสมอ (เช่น "อยู่ในระดับ{status}") '
         f'แม้จะเป็นคำยาวหรือฟังดูเป็นทางการก็ตาม ห้ามเลี่ยงไปใช้คำอื่นแทนทั้งหมด '
@@ -2122,14 +2191,23 @@ def get_daily_nlg_row(date_thai, risk_group, province):
     }
 
 
-def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc):
+def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc,
+                       nlg_inputs=None):
+    # nlg_inputs แปลงเป็น JSON ไม่ได้ก็เก็บ NULL แถวสรุปต้องบันทึกได้เสมอ ไม่หายเพราะข้อมูลประกอบ
+    nlg_inputs_json = None
+    if nlg_inputs is not None:
+        try:
+            nlg_inputs_json = json.dumps(nlg_inputs, ensure_ascii=False)
+        except (TypeError, ValueError) as e:
+            print(f"[nlg-daily] nlg_inputs not JSON-serializable ({type(e).__name__}) — saving NULL")
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
         """INSERT INTO daily_nlg_log
-           (date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc)
-           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-        (date_thai, risk_group, province, daily_avg_pm25, explanation_text, bool(used_fallback), generated_at_utc),
+           (date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc, nlg_inputs)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+        (date_thai, risk_group, province, daily_avg_pm25, explanation_text, bool(used_fallback), generated_at_utc,
+         nlg_inputs_json),
     )
     conn.commit()
     cur.close()
@@ -2140,17 +2218,45 @@ REP_HORIZON_FOR_SHAP = 12
 NLG_REGENERATE_ON_INVALID = 1  # ถ้าข้อความไม่ผ่าน validate_health_message ขอ Gemini ใหม่กี่ครั้ง (0 = ไม่ขอใหม่)
 
 
-def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group="ทั่วไป"):
+def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group="ทั่วไป", details=None):
+    """สร้างสรุปวันนี้ คืน (daily_avg_pm25, ข้อความ, used_fallback)
 
+    ถ้าส่ง dict มาทาง details จะเติมสิ่งที่ใช้สร้างข้อความลงไป (โมเดล ปัจจัย SHAP ที่อยู่ใน prompt แนวโน้ม
+    จำนวนครั้งที่เรียก Gemini ข้อความที่ถูกปัดตก) maybe_generate_daily_nlg() เก็บลง daily_nlg_log.nlg_inputs"""
+    if details is None:
+        details = {}
     daily_avg_pm25 = round(sum(f["pm25"] for f in forecast) / len(forecast), 1)
     status = pm25_status(daily_avg_pm25)
     trend = classify_daily_trend(forecast)
+
+    details.update({
+        "model_used": model_used,
+        "shap_horizon": REP_HORIZON_FOR_SHAP,
+        "status": status,
+        "trend": {"direction": trend[0], "period": trend[1]},
+        "factors": [],
+        "shap_error": None,
+        "attempts": 0,
+        "rejected": [],
+        "fallback_reason": None,
+    })
 
     try:
         shap_pairs = get_shap_explanation(model_used, REP_HORIZON_FOR_SHAP, feature_row)
     except Exception as e:
         print(f"[nlg-daily] SHAP explanation failed ({type(e).__name__}): {e}")
         shap_pairs = None
+        details["shap_error"] = type(e).__name__
+
+    # ชุดเดียวกับที่ _format_shap_factor_lines() ใส่ใน prompt ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
+    for name, val in _top_shap_factors(shap_pairs):
+        direction = "up" if val > 0 else "down"
+        details["factors"].append({
+            "feature": name,
+            "shap": round(float(val), 4),
+            "direction": direction,
+            "narrative": _factor_narrative_th(name, direction),
+        })
 
     prompt = _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group, trend)
 
@@ -2159,17 +2265,21 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     # ถ้า Gemini ตอบ None ไม่ขอใหม่ เพราะ _call_gemini() ลองซ้ำและใช้โมเดลสำรองไปแล้ว
     for attempt in range(1 + NLG_REGENERATE_ON_INVALID):
         message_text = _call_gemini(prompt)
+        details["attempts"] += 1
         if not message_text:
+            details["fallback_reason"] = "gemini_no_reply"
             return daily_avg_pm25, _fallback_message(status), True
         is_valid, _, final_message = validate_health_message(message_text, daily_avg_pm25, risk_group, trend)
         if is_valid:
             return daily_avg_pm25, final_message, False
+        details["rejected"].append(message_text)
         # log ข้อความที่ Gemini ตอบมาจริงๆ ด้วย ไม่ใช่แค่บอกว่าไม่ผ่าน
         # เอาไว้ปรับรายการคำใน PM25_LEVELS/_TREND_CONTRADICTION_KEYWORDS จากของจริง
         action = "ขอข้อความใหม่" if attempt < NLG_REGENERATE_ON_INVALID else "ใช้ fallback template"
         print(f"[nlg-daily] safety check failed (ครั้งที่ {attempt + 1}, level '{status}', trend={trend}) — {action}. "
               f"ข้อความที่ถูกปฏิเสธ: {message_text!r}")
 
+    details["fallback_reason"] = "failed_validation"
     return daily_avg_pm25, final_message, True
 
 
@@ -2184,11 +2294,13 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
         return
 
     try:
+        nlg_inputs = {}
         daily_avg_pm25, explanation_text, used_fallback = generate_daily_nlg_explanation(
-            forecast, feature_row, model_used, risk_group
+            forecast, feature_row, model_used, risk_group, details=nlg_inputs
         )
         generated_at_utc = thai_now.tz_convert("UTC").isoformat()
-        save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc)
+        save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc,
+                           nlg_inputs=nlg_inputs)
         print(f"[nlg-daily] generated for {date_thai} ({risk_group}, {province}): avg_pm25={daily_avg_pm25}, fallback={used_fallback}")
     except Exception as e:
         print(f"[nlg-daily] generation failed for {date_thai} ({risk_group}, {province}): {e}")
@@ -3195,7 +3307,10 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
       start_horizon / start_display_time: ชั่วโมงแรกที่จะเกิน (None ถ้าเกินอยู่แล้วตอนนี้)
       until_horizon / until_display_time: ชั่วโมงสุดท้ายที่ยังเกินต่อเนื่องจากตอนเริ่ม
         (None ถ้าเกินแค่ตอนนี้ แล้วชั่วโมงหน้าไม่เกินแล้ว)
-      through_window_end: เกินยาวไปถึงชั่วโมงที่ 24 (แสดงเป็น ตลอด 24 ชม. ข้างหน้า)"""
+      through_window_end: เกินยาวไปถึงชั่วโมงที่ 24 (แสดงเป็น ตลอด 24 ชม. ข้างหน้า)
+      later_periods: ช่วงเสี่ยงอื่นที่มาหลังช่วงแรก (CHANGELOG 303) list ของ
+        {start_display_time, end_display_time (None ถ้าชั่วโมงเดียว), start_tomorrow, end_tomorrow}
+        เดิมคำเตือนบอกแค่ช่วงแรก แต่ประวัติแสดงทุกช่วง ผู้ใช้เห็นสองที่ไม่ตรงกัน"""
     hs = set(risk_horizons)
     if not current_at_risk and not hs:
         return None
@@ -3205,6 +3320,28 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
     while nxt in hs:
         end = nxt
         nxt += 1
+
+    # display_time เป็นชั่วโมงเต็มเรียงกัน h=1 คือชั่วโมงถัดจากฐาน ข้ามเที่ยงคืนเมื่อ ชั่วโมงฐาน + h >= 24
+    base_hour = (int(display_time_for(1)[:2]) - 1) % 24 if hs else 0
+
+    def is_tomorrow(h):
+        return base_hour + h >= 24
+
+    groups = []
+    for h in sorted(hs):
+        if groups and h == groups[-1][1] + 1:
+            groups[-1][1] = h
+        else:
+            groups.append([h, h])
+    later_periods = [
+        {
+            "start_display_time": display_time_for(g_start),
+            "end_display_time": display_time_for(g_end) if g_end != g_start else None,
+            "start_tomorrow": is_tomorrow(g_start),
+            "end_tomorrow": is_tomorrow(g_end),
+        }
+        for g_start, g_end in groups if g_start > end
+    ]
     return {
         "now": bool(current_at_risk),
         "start_horizon": start or None,
@@ -3212,6 +3349,7 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
         "until_horizon": end or None,
         "until_display_time": display_time_for(end) if end else None,
         "through_window_end": end == 24,
+        "later_periods": later_periods,
     }
 
 
@@ -3224,19 +3362,39 @@ def risk_alert_text_th(alert, risk_group):
     """หัวข้อกับบรรทัดรองภาษาไทยของ risk_alert ใช้กับ Web Push
 
     ต้องตรงกับ buildRiskAlert() ใน frontend/src/notifications.js ซึ่งเขียนซ้ำไว้ด้วยมือ
-    เพราะ JS กับ Python ใช้โค้ดร่วมกันไม่ได้ แก้ที่หนึ่งต้องแก้อีกที่ด้วย"""
+    เพราะ JS กับ Python ใช้โค้ดร่วมกันไม่ได้ แก้ที่หนึ่งต้องแก้อีกที่ด้วย
+
+    ช่วงเสี่ยงอื่นหลังช่วงแรก (later_periods) push ไม่มีที่แสดงเป็นป้ายเวลาแบบในแอป
+    จึงต่อท้ายบรรทัดรองเป็นจำนวนช่วงแทน (CHANGELOG 303)"""
+    title, sub = _risk_alert_main_text_th(alert, risk_group)
+    n_later = len(alert.get("later_periods") or [])
+    if n_later:
+        sub = f"{sub} · หลังจากนั้นยังมีอีก {n_later} ช่วง"
+    return title, sub
+
+
+def _risk_alert_main_text_th(alert, risk_group):
     who = _RISK_WHO_TH.get(risk_group, _RISK_WHO_TH["ทั่วไป"])
     if alert["now"]:
         title = f"{who} ควรระวังฝุ่นตอนนี้"
-    else:
-        title = f"{who} ควรระวังฝุ่นตั้งแต่ {alert['start_display_time']} น. (อีก {alert['start_horizon']} ชม.)"
+        if alert["through_window_end"]:
+            sub = "คาดว่าจะสูงแบบนี้ตลอด 24 ชม. ข้างหน้า"
+        elif alert["until_display_time"]:
+            sub = f"คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {alert['until_display_time']} น."
+        else:
+            sub = "คาดว่าจะลดลงภายในชั่วโมงหน้า"
+        return title, sub
+    # ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร (CHANGELOG 302)
+    # เดิมเขียน "ตั้งแต่ 20:00 ... ไปจนถึง 20:00" เมื่อเกินแค่ชั่วโมงเดียว และใช้คำว่า "สูงแบบนี้" ทั้งที่ตอนนี้ยังไม่สูง
+    # ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ผู้ใช้อ่านตัวเลขสองชุดแล้วสับสน
+    start, until = alert["start_display_time"], alert["until_display_time"]
+    hours = alert["until_horizon"] - alert["start_horizon"] + 1
     if alert["through_window_end"]:
-        sub = "คาดว่าจะสูงแบบนี้ตลอด 24 ชม. ข้างหน้า"
-    elif alert["until_display_time"]:
-        sub = f"คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {alert['until_display_time']} น."
-    else:
-        sub = "คาดว่าจะลดลงภายในชั่วโมงหน้า"
-    return title, sub
+        # เกินต่อเนื่องไปถึงชั่วโมงสุดท้ายที่พยากรณ์ ไม่รู้เวลาจบ จึงบอกว่า "อย่างน้อย"
+        return f"{who} ควรระวังฝุ่นตั้งแต่ {start} น. เป็นต้นไป", f"ฝุ่นจะสูงต่อเนื่องอย่างน้อย {hours} ชั่วโมง"
+    if hours == 1:
+        return f"{who} ควรระวังฝุ่นช่วง {start} น.", "ฝุ่นจะสูงอยู่ประมาณ 1 ชั่วโมง"
+    return f"{who} ควรระวังฝุ่นช่วง {start}–{until} น.", f"ฝุ่นจะสูงอยู่ประมาณ {hours} ชั่วโมง"
 
 
 def _imminent_risk_for(horizon_rows, risk_group, recorded_at_utc):

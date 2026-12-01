@@ -45,20 +45,41 @@ export const RISK_ALERT_NOTE = 'ช่วงฝุ่นสูง ค่าพ�
 // หัวข้อ "{กลุ่ม} ควรระวังฝุ่นตอนนี้" ผู้ใช้เลือกเอง แทน "ฝุ่นตอนนี้สูงเกินไปสำหรับ…" ที่อ่านแล้วเหมือนแปลมา
 // alert คือ risk_alert จาก /api/forecast หรือ /api/notifications/status คืนค่า { title, sub }
 // ต้องตรงกับ risk_alert_text_th() ใน app.py (ข้อความ Web Push)
+// คืน { title, sub, laterCount } laterCount คือจำนวนช่วงเสี่ยงอื่นหลังช่วงแรก (CHANGELOG 303)
+// เดิมบอกแค่ช่วงแรก แต่ประวัติแสดงทุกช่วง ผู้ใช้เห็นสองที่ไม่ตรงกัน
+// ในแอปแสดงเป็นลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง ›" ที่เลื่อนไปกราฟรายชั่วโมง (ผู้ใช้เลือกแบบลิงก์ แทนป้ายเวลาที่ดูเยอะไป)
+// push ไม่มีลิงก์ จึงใช้ "หลังจากนั้นยังมีอีก N ช่วง" แทน (risk_alert_text_th ใน app.py)
 export function buildRiskAlert(alert, riskGroup) {
+  return { ...buildRiskAlertMain(alert, riskGroup), laterCount: (alert.later_periods || []).length }
+}
+
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในกระดิ่ง (AppHeader) อยู่คนละ component กับกราฟ (DashboardMap)
+// กระดิ่งตั้ง pending แล้วพาไปหน้าแรก DashboardMap เห็น pending ตอนข้อมูลจังหวัดนั้นโหลดเสร็จ ก็เลื่อนไปกราฟแล้วล้างค่า
+export const riskJump = reactive({ pending: false })
+
+function buildRiskAlertMain(alert, riskGroup) {
   const who = t(RISK_WHO[riskGroup] || RISK_WHO['ทั่วไป'])
-  const title = alert.now
-    ? t('{who} ควรระวังฝุ่นตอนนี้', { who })
-    : t('{who} ควรระวังฝุ่นตั้งแต่ {time} (อีก {h} ชม.)', {
-        h: alert.start_horizon,
-        time: clock(alert.start_display_time),
-        who,
-      })
-  let sub
-  if (alert.through_window_end) sub = t('คาดว่าจะสูงแบบนี้ตลอด 24 ชม. ข้างหน้า')
-  else if (alert.until_display_time) sub = t('คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {time}', { time: clock(alert.until_display_time) })
-  else sub = t('คาดว่าจะลดลงภายในชั่วโมงหน้า')
-  return { title, sub }
+  if (alert.now) {
+    const title = t('{who} ควรระวังฝุ่นตอนนี้', { who })
+    let sub
+    if (alert.through_window_end) sub = t('คาดว่าจะสูงแบบนี้ตลอด 24 ชม. ข้างหน้า')
+    else if (alert.until_display_time) sub = t('คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {time}', { time: clock(alert.until_display_time) })
+    else sub = t('คาดว่าจะลดลงภายในชั่วโมงหน้า')
+    return { title, sub }
+  }
+  // ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร (CHANGELOG 302)
+  // ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ผู้ใช้อ่านตัวเลขสองชุดแล้วสับสน
+  const hours = alert.until_horizon - alert.start_horizon + 1
+  if (alert.through_window_end) {
+    return {
+      title: t('{who} ควรระวังฝุ่นตั้งแต่ {time} เป็นต้นไป', { who, time: clock(alert.start_display_time) }),
+      sub: t('ฝุ่นจะสูงต่อเนื่องอย่างน้อย {h} ชั่วโมง', { h: hours }),
+    }
+  }
+  const title = hours === 1
+    ? t('{who} ควรระวังฝุ่นช่วง {time}', { who, time: clock(alert.start_display_time) })
+    : t('{who} ควรระวังฝุ่นช่วง {start}–{end}', { who, start: alert.start_display_time, end: clock(alert.until_display_time) })
+  return { title, sub: t('ฝุ่นจะสูงอยู่ประมาณ {h} ชั่วโมง', { h: hours }) }
 }
 
 // ใช้ใน ForecastView (หน้าเก่า ไม่อยู่ในเมนูแล้ว) หน้าแรกกับกระดิ่งเปลี่ยนไปใช้ buildRiskAlert แล้ว
@@ -111,11 +132,27 @@ let _fetchPromise = null
 
 // /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล บางทีก็เรียก Gemini)
 // จึงเก็บ promise ไว้ใช้ร่วมกัน กันยิงซ้ำตอน AppHeader กับหน้าพยากรณ์ mount พร้อมกัน
+// จังหวัดที่กระดิ่งเฝ้าผ่าน /api/notifications/status (home_province ของผู้ใช้) null = เฝ้าจังหวัดที่เปิดดูอยู่
+// fetchForecast() ถูกเรียกจากหน้าแรกทุกครั้งที่โหลดพยากรณ์ของจังหวัดที่เปิดดู เดิมเขียนทับ notificationState เสมอ
+// ผู้ใช้ที่ตั้งจังหวัดหลักไว้แต่เปิดดูจังหวัดอื่น กระดิ่งจึงแสดงข้อมูลจังหวัดที่เปิดดูแทนจังหวัดหลัก
+// (/api/forecast ช้ากว่าเลยเสร็จทีหลังและทับ) เจอตอนตรวจด้วยเบราว์เซอร์ CHANGELOG 307
+let _bellHomeProvince = null
+
+// กระดิ่งเฝ้าจังหวัดที่เปิดดูอยู่ (guest หรือผู้ใช้ที่ยังไม่ตั้งจังหวัดหลัก) ใช้แทนการเรียก fetchForecast() ตรงๆ จาก AppHeader
+export function watchSelectedProvince() {
+  _bellHomeProvince = null
+  return fetchForecast()
+}
+
 export async function fetchForecast() {
   if (_fetchPromise) return _fetchPromise
-  notificationState.status = 'loading'
+  const province = provinceState.selected
+  // อัปเดตกระดิ่งเฉพาะตอนกระดิ่งเฝ้าจังหวัดเดียวกับที่โหลด ค่าที่คืนให้หน้าแรกเหมือนเดิมทุกกรณี
+  // เช็คตอนผลมาถึง ไม่ใช่ตอนเริ่ม: หน้าแรกเริ่มโหลดก่อน fetchCurrentUser() เสร็จ ตอนเริ่มจึงยังไม่รู้ว่ามีจังหวัดหลัก
+  const feedsBell = () => !_bellHomeProvince || _bellHomeProvince === province
+  if (feedsBell()) notificationState.status = 'loading'
   _fetchPromise = (async () => {
-    const res = await fetch(`/api/forecast?province=${provinceState.selected}`)
+    const res = await fetch(`/api/forecast?province=${province}`)
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
       const err = new Error(body.error || `Server error (${res.status})`)
@@ -123,6 +160,7 @@ export async function fetchForecast() {
       throw err
     }
     const data = await res.json()
+    if (!feedsBell()) return data
     notificationState.highPollutionRisk = data.high_pollution_risk
     notificationState.riskGroup = data.risk_group || 'ทั่วไป'
     notificationState.riskHorizons = data.risk_horizons || []
@@ -143,7 +181,7 @@ export async function fetchForecast() {
   try {
     return await _fetchPromise
   } catch (err) {
-    notificationState.status = 'error'
+    if (feedsBell()) notificationState.status = 'error'
     throw err
   } finally {
     _fetchPromise = null
@@ -167,6 +205,7 @@ export async function fetchCurrentPm25(province) {
 // ซึ่งอ่านจาก notification_log/prediction_log ล่าสุด ไม่เรียก API สดหรือรันโมเดลซ้ำ
 // และไม่ได้ค่าพยากรณ์ 24 ชม. ครบแบบหน้าแรก
 export async function fetchHomeProvinceStatus(province) {
+  _bellHomeProvince = province
   notificationState.status = 'loading'
   try {
     const res = await fetch(`/api/notifications/status?province=${province}`)
@@ -229,6 +268,14 @@ function formatHM(date) {
 
 // หัวการ์ดประวัติ: "2026-09-23 21:00" จาก backend แปลงเป็น "วันนี้ 21:00 น." / "เมื่อวาน ..." / "23 ก.ย. ..."
 // เทียบกับวันที่ปัจจุบันของเบราว์เซอร์
+// ป้ายเวลาของรายการประวัติ (CHANGELOG 303) รายการที่มีช่วงเสี่ยงใน 24 ชม. เป็นผลพยากรณ์ ณ เวลานั้น
+// จึงขึ้นต้นว่า "พยากรณ์เมื่อ" ผู้ใช้จะเข้าใจว่าเวลาต่างจากคำเตือนปัจจุบันได้ ส่วนรายการอื่น (ระดับเปลี่ยน,
+// ฝุ่นตอนนั้นสูง, แนวโน้มดีขึ้น) มาจากค่าที่วัดได้จริง ใช้เวลาเฉยๆ
+export function historyTimeLabel(item) {
+  const time = formatCardTime(item.recorded_at_th)
+  return item.risk_horizons?.length ? t('พยากรณ์เมื่อ {time}', { time }) : time
+}
+
 export function formatCardTime(str) {
   const d = parseThaiDateTime(str)
   const now = new Date()

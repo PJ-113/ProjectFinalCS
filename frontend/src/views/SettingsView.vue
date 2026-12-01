@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronRight, Lock, LogOut, Bell, BellOff, User, MapPin } from '@lucide/vue'
+import { ChevronRight, Lock, LogOut, Bell, BellOff, User, MapPin, Info } from '@lucide/vue'
 import { authState, logout } from '../auth'
 import { provinceState } from '../provinces'
 import { themeState, setTheme } from '../theme'
@@ -232,6 +232,24 @@ async function handleLogout() {
       </section>
       <p v-if="push.errorMsg.value" class="push-error" role="alert">{{ push.errorMsg.value }}</p>
         </div>
+      </div>
+
+      <!-- ข้อมูล: หน้าเกี่ยวกับ (CHANGELOG 305) แสดงทั้งตอน login และไม่ได้ login -->
+      <div class="section">
+        <div class="section-head">
+          <h2 class="group-label">{{ t('ข้อมูล') }}</h2>
+          <p class="section-desc">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</p>
+        </div>
+        <section class="group">
+          <router-link to="/settings/about" class="row">
+            <Info :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+            <span class="row-text">
+              <span class="row-title">{{ t('เกี่ยวกับ DustCast24') }}</span>
+              <span class="row-sub">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</span>
+            </span>
+            <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
+          </router-link>
+        </section>
       </div>
 
       <!-- ออกจากระบบ: แยกเป็นการ์ดไว้ล่างสุด จะได้ไม่เผลอกด -->

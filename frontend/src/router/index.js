@@ -66,6 +66,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      // หน้าเกี่ยวกับ (CHANGELOG 305) ไม่ต้อง login
+      path: '/settings/about',
+      name: 'settings-about',
+      component: () => import('../views/SettingsAboutView.vue'),
+    },
+    {
       // ลิงก์/bookmark เก่าของหน้าโปรไฟล์
       path: '/profile',
       redirect: '/settings/profile',

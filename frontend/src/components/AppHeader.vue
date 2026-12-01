@@ -4,7 +4,7 @@ import { Bell, BellDot, TriangleAlert, Info, Sparkles, Settings, TrendingUp, Tre
 import { authState, fetchCurrentUser, isAdmin } from '../auth'
 import {
   notificationState,
-  fetchForecast,
+  watchSelectedProvince,
   fetchHomeProvinceStatus,
   buildRiskAlert,
   RISK_ALERT_NOTE,
@@ -14,10 +14,12 @@ import {
   notificationHistory,
   fetchNotificationHistory,
   summarizeHistoryItem,
-  formatCardTime,
+  historyTimeLabel,
+  riskJump,
 } from '../notifications'
-import { provinceState, fetchProvinces } from '../provinces'
-import { t } from '../i18n'
+import { useRouter } from 'vue-router'
+import { provinceState, fetchProvinces, selectProvince } from '../provinces'
+import { t, provinceName } from '../i18n'
 // ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/ ไม่ใช้ src/assets/logo-icon.svg ซึ่งเป็นโลโก้เก่า
 const logoIcon = '/pwa-192x192.png'
 
@@ -44,7 +46,7 @@ function refreshNotificationWatch() {
   if (authState.user?.home_province) {
     fetchHomeProvinceStatus(authState.user.home_province)
   } else {
-    fetchForecast()
+    watchSelectedProvince()
   }
 }
 
@@ -72,6 +74,26 @@ watch(() => authState.user?.home_province, () => {
   if (SHOW_EXTRA_FEATURES) refreshNotificationWatch()
 })
 
+const router = useRouter()
+
+// ชื่อจังหวัดที่หัวกล่องกระดิ่ง (CHANGELOG 307) กระดิ่งเฝ้าจังหวัดหลักถ้าตั้งไว้ ไม่งั้นจังหวัดที่เปิดดู
+// (เงื่อนไขเดียวกับ refreshNotificationWatch และ toggleNotif) ใส่ไว้เพราะคนที่เปิดดูจังหวัดอื่น
+// อาจคิดว่าคำเตือนในกระดิ่งเป็นของจังหวัดที่เปิดดูอยู่
+const bellProvinceName = computed(() => {
+  const slug = authState.user?.home_province || provinceState.selected
+  return provinceName(provinceState.list.find((p) => p.province_en === slug))
+})
+
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน: ไปกราฟรายชั่วโมงของจังหวัดที่กระดิ่งเฝ้าอยู่ (CHANGELOG 303)
+// กระดิ่งเฝ้า home_province ซึ่งอาจไม่ใช่จังหวัดที่หน้าแรกเปิดอยู่ จึงสลับจังหวัดก่อน ไม่งั้นจะไปเจอกราฟจังหวัดอื่น
+function goToLaterRisk() {
+  notifOpen.value = false
+  const watched = authState.user?.home_province || provinceState.selected
+  if (watched !== provinceState.selected) selectProvince(watched)
+  riskJump.pending = true
+  if (router.currentRoute.value.path !== '/') router.push('/')
+}
+
 // คิด summary/timeLabel ครั้งเดียวต่อ item ไม่ต้องเรียกซ้ำหลายรอบใน template
 const riskAlertText = computed(() =>
   notificationState.riskAlert ? buildRiskAlert(notificationState.riskAlert, notificationState.riskGroup) : null,
@@ -82,7 +104,7 @@ const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toU
 const historyItems = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
-    timeLabel: formatCardTime(item.recorded_at_th),
+    timeLabel: historyTimeLabel(item),
     summary: summarizeHistoryItem(item),
   })),
 )
@@ -117,7 +139,9 @@ const historyItems = computed(() =>
         <div v-if="notifOpen" class="notif-backdrop" @click="notifOpen = false"></div>
         <div v-if="notifOpen" class="notif-dropdown" role="dialog" :aria-label="t('การแจ้งเตือน')">
           <div class="notif-grip" aria-hidden="true"></div>
-          <div class="notif-dropdown-title">{{ t('การแจ้งเตือน') }}</div>
+          <div class="notif-dropdown-title">
+            {{ t('การแจ้งเตือน') }}<span v-if="bellProvinceName" class="notif-title-province"> · {{ bellProvinceName }}</span>
+          </div>
           <div v-if="notificationState.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <template v-else>
             <!-- คำเตือนฝุ่นสูงข้อความเดียว แทนกล่อง "ใกล้ถึงช่วงเสี่ยง" กับ "ช่วงนี้ฝุ่นสูง" ที่เคยแยกกัน
@@ -128,6 +152,9 @@ const historyItems = computed(() =>
               <span class="notif-alert-body">
                 <strong>{{ riskAlertText.title }}</strong>
                 <span>{{ riskAlertText.sub }}</span>
+                <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="goToLaterRisk">
+                  {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+                </button>
                 <span class="notif-alert-note">{{ t(RISK_ALERT_NOTE) }}</span>
               </span>
             </div>
@@ -168,7 +195,8 @@ const historyItems = computed(() =>
             </div>
           </template>
 
-          <div class="notif-dropdown-title notif-history-title">{{ t('ประวัติล่าสุด') }}</div>
+          <!-- เดิม "ประวัติล่าสุด" ผู้ใช้อ่านแล้วนึกว่าเป็นข้อมูลปัจจุบัน แล้วเวลาไม่ตรงกับคำเตือนด้านบน (CHANGELOG 303) -->
+          <div class="notif-dropdown-title notif-history-title">{{ t('ประวัติการแจ้งเตือน') }}</div>
           <div v-if="notificationHistory.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <div v-else-if="historyItems.length === 0" class="notif-empty">{{ t('ยังไม่มีประวัติการแจ้งเตือน') }}</div>
           <ul v-else class="notif-history-list">
@@ -415,6 +443,7 @@ const historyItems = computed(() =>
   font-size: 1rem;
   color: var(--ink);
 }
+.notif-title-province { font-weight: 600; color: var(--muted); }
 
 .notif-empty {
   color: var(--muted);
