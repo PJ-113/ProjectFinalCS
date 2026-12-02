@@ -14,6 +14,7 @@ import { riskScoreState, setActivity, ACTIVITY_LEVELS, ACTIVITY_EXAMPLES, comput
 import { provinceState, selectProvince } from "../provinces";
 import { statusClass, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Levels";
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
+import { smoothPathD } from "../chartPath";
 import DailyAdviceCard from "../components/DailyAdviceCard.vue";
 import { t, clock, isEn, localeState, provinceName } from "../i18n";
 import L from "leaflet";
@@ -448,23 +449,7 @@ function drawWeatherChart(pts) {
     svg.appendChild(label);
   });
 
-  // เส้นโค้ง (Catmull-Rom แปลงเป็น cubic Bezier) แทนเส้นตรง ตอนค่าแกว่งน้อย (เช่น 15-20 µg/m³)
-  // เส้นตรงจะดูหักๆ เส้นโค้งดูเนียนกว่า
-  function smoothPathD(runPoints) {
-    if (runPoints.length < 2) return "";
-    let d = `M${runPoints[0].x},${runPoints[0].y} `;
-    for (let i = 0; i < runPoints.length - 1; i++) {
-      const p0 = runPoints[i - 1] || runPoints[i];
-      const p1 = runPoints[i];
-      const p2 = runPoints[i + 1];
-      const p3 = runPoints[i + 2] || p2;
-      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
-      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
-      d += `C${c1x},${c1y} ${c2x},${c2y} ${p2.x},${p2.y} `;
-    }
-    return d.trim();
-  }
-
+  // เส้นโค้งใช้ smoothPathD() จาก chartPath.js (ใช้ร่วมกับหน้าย้อนหลัง)
   // แบ่งจุดเป็นช่วงๆ ตัดตรงที่ไม่มีค่า เพราะบางจุดอาจเป็น null
   function toRuns(key, yFn) {
     const runs = []; let current = [];

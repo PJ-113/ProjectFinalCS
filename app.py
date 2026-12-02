@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import psycopg2
 import requests
+from psycopg2.extras import execute_values
 import urllib3
 from apscheduler.schedulers.background import BackgroundScheduler
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
@@ -454,6 +455,19 @@ def init_db():
     """)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_push_log_sent_at ON push_log (sent_at_utc)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_push_log_province ON push_log (province)")
+
+    # ค่า PM2.5 รายชั่วโมงจาก OpenAQ /hours สำหรับหน้าย้อนหลัง (/api/pm25/history) เติมตอนมีคนเปิดหน้า
+    # ไม่ใช้ prediction_log.actual_pm25 เพราะมีเฉพาะชั่วโมงที่แอปเปิดอยู่ หลายวันขาด
+    # hour_utc = period.datetimeFrom ตรงๆ ป้ายเวลาที่โชว์ผู้ใช้บวก OPENAQ_DISPLAY_LABEL_SHIFT_H ตอนรวมรายวัน
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS pm25_hourly_history (
+            province TEXT NOT NULL,
+            hour_utc TIMESTAMPTZ NOT NULL,
+            pm25 DOUBLE PRECISION NOT NULL,
+            fetched_at_utc TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (province, hour_utc)
+        )
+    """)
     conn.commit()
     cur.close()
     conn.close()
@@ -731,7 +745,35 @@ def fetch_recent_pm25_openaq_hours(sensor_id, hours_back=72):
     return df
 
 
-WEATHER_CURRENT_VARS = "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,wind_direction_10m,surface_pressure"
+OPENAQ_PAGE_LIMIT = 1000
+HISTORY_MAX_PAGES = 4  # 91 วัน = 2,184 ชม. ใช้ 3 หน้า เผื่อไว้ 1
+
+
+def fetch_pm25_hours_range(sensor_id, start, end, max_pages=HISTORY_MAX_PAGES):
+    """ดึงค่ารายชั่วโมงช่วงยาวจาก OpenAQ /hours ให้หน้าย้อนหลัง
+
+    วนหน้าละ OPENAQ_PAGE_LIMIT แถวจนได้หน้าที่ไม่เต็ม ตัว fetch_recent_pm25_openaq_hours() ดึงแค่หน้าเดียว
+    จึงใช้กับ 90 วันไม่ได้ ป้ายเวลาของ /hours ถูกอยู่แล้ว ไม่ต้องบวก openaq_timestamp_offset_hours"""
+    records = []
+    for page in range(1, max_pages + 1):
+        params = {"datetime_from": start.isoformat(), "datetime_to": end.isoformat(),
+                  "limit": OPENAQ_PAGE_LIMIT, "page": page}
+        r = _openaq_get("hours", sensor_id, params, attempts=3, timeout=30)
+        results = r.json().get("results", [])
+        records.extend({"datetime_utc": rr["period"]["datetimeFrom"]["utc"], "pm25": rr["value"]} for rr in results)
+        if len(results) < OPENAQ_PAGE_LIMIT:
+            break
+    df = pd.DataFrame(records, columns=["datetime_utc", "pm25"])
+    if df.empty:
+        return df
+    df["datetime_utc"] = pd.to_datetime(df["datetime_utc"], utc=True)
+    df = df.dropna(subset=["pm25"]).drop_duplicates(subset=["datetime_utc"]).sort_values("datetime_utc").reset_index(drop=True)
+    if USE_OUTLIER_FILTER:
+        df = _filter_pm25_outliers(df).dropna(subset=["pm25"]).reset_index(drop=True)
+    return df
+
+
+WEATHER_CURRENT_VARS ="temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,wind_direction_10m,surface_pressure"
 WEATHER_REQUIRED_KEYS = ("temperature_2m", "relative_humidity_2m", "wind_speed_10m", "precipitation", "wind_direction_10m", "surface_pressure")
 
 
@@ -3032,6 +3074,254 @@ def resolve_province_from_request():
     if province not in PROVINCES_BY_SLUG:
         raise ValueError(f"ไม่รู้จักจังหวัด: {province}")
     return province
+
+
+# ===== หน้าย้อนหลัง: ค่า PM2.5 ที่วัดได้จริงรายชั่วโมง (OpenAQ /hours) เก็บใน pm25_hourly_history =====
+
+HISTORY_MAX_DAYS = 90
+HISTORY_MIN_HOURS = 18           # วันที่มีข้อมูลน้อยกว่านี้ หน้าเว็บแสดงเป็น "ไม่ครบ" และไม่นับเป็นวันสูงสุด/ต่ำสุด
+HISTORY_REFRESH_S = 1800         # ดึงซ้ำไม่เกินครึ่งชั่วโมงละครั้งต่อจังหวัด (/hours อัปเดตชั่วโมงละครั้งอยู่แล้ว)
+HISTORY_RETRY_AFTER_FAIL_S = 120
+HISTORY_REFETCH_TAIL_H = 48      # ดึงซ้ำช่วงท้าย เผื่อ OpenAQ ส่งค่าบางชั่วโมงมาช้า
+_HISTORY_FETCHED_AT = {}         # province -> time.monotonic() ของการดึงที่สำเร็จล่าสุด
+_HISTORY_FAILED_AT = {}
+_HISTORY_LOCKS = {p["province_en"]: threading.Lock() for p in PROVINCE_REGISTRY}
+
+
+def refresh_pm25_history(province):
+    """เติม pm25_hourly_history ของจังหวัดนี้จาก OpenAQ /hours
+
+    ยังไม่มีข้อมูลเลย ดึง HISTORY_MAX_DAYS+1 วัน มีแล้วดึงตั้งแต่ชั่วโมงล่าสุดที่มีย้อนไป HISTORY_REFETCH_TAIL_H
+    คืน True ถ้าข้อมูลใน DB สด (ดึงสำเร็จ หรือเพิ่งดึงไปไม่ถึง HISTORY_REFRESH_S) คืน False ถ้าดึงไม่ได้
+    ดึงไม่ได้ไม่ใช่ error หน้าเว็บยังได้ของเดิมใน DB พร้อม stale=true"""
+    with _HISTORY_LOCKS[province]:
+        now_mono = time.monotonic()
+        last_ok = _HISTORY_FETCHED_AT.get(province)
+        if last_ok is not None and now_mono - last_ok < HISTORY_REFRESH_S:
+            return True
+        last_fail = _HISTORY_FAILED_AT.get(province)
+        if last_fail is not None and now_mono - last_fail < HISTORY_RETRY_AFTER_FAIL_S:
+            return False
+        if not _OPENAQ_BREAKER.allow():
+            return False
+
+        now = pd.Timestamp.now(tz="UTC")
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT max(hour_utc) FROM pm25_hourly_history WHERE province = %s", (province,))
+            latest = cur.fetchone()[0]
+            earliest = now - pd.Timedelta(days=HISTORY_MAX_DAYS + 1)
+            start = earliest if latest is None else max(
+                earliest, pd.Timestamp(latest).tz_convert("UTC") - pd.Timedelta(hours=HISTORY_REFETCH_TAIL_H))
+            try:
+                df = fetch_pm25_hours_range(PROVINCES_BY_SLUG[province]["sensor_id_pm25"], start, now)
+            except Exception as e:
+                _OPENAQ_BREAKER.failure()
+                _HISTORY_FAILED_AT[province] = time.monotonic()
+                print(f"[history] {province}: ดึง OpenAQ /hours ไม่สำเร็จ ({type(e).__name__}) ใช้ข้อมูลเดิมใน DB")
+                return False
+            _OPENAQ_BREAKER.success()
+            if not df.empty:
+                rows = [(province, ts.to_pydatetime(), float(v)) for ts, v in zip(df["datetime_utc"], df["pm25"])]
+                execute_values(cur, """
+                    INSERT INTO pm25_hourly_history (province, hour_utc, pm25) VALUES %s
+                    ON CONFLICT (province, hour_utc) DO UPDATE
+                    SET pm25 = EXCLUDED.pm25, fetched_at_utc = now()
+                """, rows)
+                conn.commit()
+            _HISTORY_FETCHED_AT[province] = time.monotonic()
+            _HISTORY_FAILED_AT.pop(province, None)
+            return True
+        finally:
+            cur.close()
+            conn.close()
+
+
+def refresh_pm25_history_in_background(province):
+    """เรียก refresh_pm25_history ใน thread แยก ให้ route ตอบจาก DB ได้ทันทีไม่ต้องรอ OpenAQ
+
+    ถ้ามี thread ของจังหวัดนี้ทำงานอยู่ (lock ถูกถือ) ไม่สร้างเพิ่ม"""
+    if _HISTORY_LOCKS[province].locked():
+        return
+
+    def _run():
+        try:
+            refresh_pm25_history(province)
+        except Exception as e:  # DB ล่มระหว่างเติม ไม่ให้ thread ตายเงียบโดยไม่มี log
+            print(f"[history] {province}: เติมข้อมูลเบื้องหลังไม่สำเร็จ ({type(e).__name__})")
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def history_refresh_failed_recently(province):
+    last_fail = _HISTORY_FAILED_AT.get(province)
+    return last_fail is not None and time.monotonic() - last_fail < HISTORY_REFRESH_S
+
+
+def load_pm25_history_rows(province, days):
+    """แถว (hour_utc, pm25) ของ days วันล่าสุด เผื่อหัวท้าย 2 วัน (build_history_days ตัดวันเกินทิ้งเอง)"""
+    since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days + 2)
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT hour_utc, pm25 FROM pm25_hourly_history WHERE province = %s AND hour_utc >= %s ORDER BY hour_utc",
+            (province, since.to_pydatetime()),
+        )
+        return cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+
+def build_history_days(rows, today, days):
+    """รวมค่ารายชั่วโมงเป็นรายวันตามเวลาไทย คืน list เรียงเก่า->ใหม่ ครบทุกวันจาก today-days+1 ถึง today
+
+    ป้ายชั่วโมงบวก OPENAQ_DISPLAY_LABEL_SHIFT_H ให้ตรงกับเวลาที่หน้าแรกแสดง แล้วจัดวันตามป้ายนั้น
+    (ชั่วโมง 00:00-23:00) แต่ละวัน: {date, hours: 24 ค่า (None = ไม่มีข้อมูล), n, avg}
+    avg คิดจากค่าดิบก่อนปัด เป็น None ถ้าวันนั้นไม่มีข้อมูลเลย"""
+    shift = pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
+    by_date = {}
+    for hour_utc, pm25 in rows:
+        ts = pd.Timestamp(hour_utc)
+        ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts
+        label = ts.tz_convert("Asia/Bangkok") + shift
+        by_date.setdefault(label.date(), [None] * 24)[label.hour] = float(pm25)
+
+    out = []
+    for back in range(days - 1, -1, -1):
+        d = today - timedelta(days=back)
+        raw = by_date.get(d, [None] * 24)
+        vals = [v for v in raw if v is not None]
+        out.append({
+            "date": d.isoformat(),
+            "hours": [None if v is None else round(v, 1) for v in raw],
+            "n": len(vals),
+            "avg": round(sum(vals) / len(vals), 1) if vals else None,
+        })
+    return out
+
+
+@app.route("/api/pm25/history", methods=["GET"])
+def api_pm25_history():
+    try:
+        province = resolve_province_from_request()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    days_raw = request.args.get("days", str(HISTORY_MAX_DAYS))
+    try:
+        days = min(max(int(days_raw), 1), HISTORY_MAX_DAYS)
+    except ValueError:
+        return jsonify({"error": f"days ต้องเป็นจำนวนเต็ม: {days_raw}"}), 400
+
+    # มีข้อมูลใน DB แล้ว: ตอบทันทีแล้วเติมเบื้องหลัง (ของใหม่จะเห็นในการเปิดครั้งถัดไป)
+    # ยังไม่มีเลย (เปิดจังหวัดนี้ครั้งแรก): ต้องรอดึง 91 วันก่อน ใช้เวลาราว 10-30 วินาที
+    try:
+        rows = load_pm25_history_rows(province, days)
+        if rows:
+            refresh_pm25_history_in_background(province)
+            stale = history_refresh_failed_recently(province)
+        else:
+            stale = not refresh_pm25_history(province)
+            rows = load_pm25_history_rows(province, days)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    if not rows and stale:
+        return jsonify({"error": "ยังดึงข้อมูลย้อนหลังจาก OpenAQ ไม่ได้", "data_unavailable": True}), 503
+
+    return jsonify({
+        "province": province,
+        "days": build_history_days(rows, get_thai_now().date(), days),
+        "min_hours": HISTORY_MIN_HOURS,
+        "stale": stale,
+    })
+
+
+HISTORY_RANKING_RANGES = (7, 30, 90)
+_HISTORY_ALL_LOCK = threading.Lock()
+
+
+def refresh_all_history_in_background():
+    """เติมข้อมูลย้อนหลังของทุกจังหวัดทีละจังหวัดใน thread เดียว (ใช้กับการ์ดอันดับทั้งภาค)
+
+    ทีละจังหวัดเพื่อไม่ยิง OpenAQ พร้อมกัน 20 คำขอ จังหวัดที่เพิ่งเติมไปไม่ถึง HISTORY_REFRESH_S
+    refresh_pm25_history() ข้ามเองโดยไม่เรียก API มี loop ทำงานอยู่แล้วไม่สร้างเพิ่ม"""
+    if _HISTORY_ALL_LOCK.locked():
+        return
+
+    def _run():
+        with _HISTORY_ALL_LOCK:
+            for p in PROVINCE_REGISTRY:
+                try:
+                    refresh_pm25_history(p["province_en"])
+                except Exception as e:
+                    print(f"[history] {p['province_en']}: เติมข้อมูลเบื้องหลังไม่สำเร็จ ({type(e).__name__})")
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def load_all_history_rows(days):
+    """แถว (hour_utc, pm25) ของทุกจังหวัด แยกตามจังหวัด ช่วง days วันล่าสุด (เผื่อ 2 วันเหมือน load_pm25_history_rows)"""
+    since = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=days + 2)
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT province, hour_utc, pm25 FROM pm25_hourly_history WHERE hour_utc >= %s ORDER BY hour_utc",
+            (since.to_pydatetime(),),
+        )
+        by_province = {}
+        for province, hour_utc, pm25 in cur.fetchall():
+            by_province.setdefault(province, []).append((hour_utc, pm25))
+        return by_province
+    finally:
+        cur.close()
+        conn.close()
+
+
+def build_history_ranking(rows_by_province, today, ranges=HISTORY_RANKING_RANGES):
+    """อันดับฝุ่นเฉลี่ยของทุกจังหวัดในแต่ละช่วง {n: [แถวเรียงจากมากไปน้อย]}
+
+    avg = ค่าเฉลี่ยของทุกชั่วโมงในช่วง (นับวันนี้ที่ยังไม่จบด้วย) แบบเดียวกับกล่องสรุปในหน้าย้อนหลัง
+    full_days = จำนวนวันที่มีข้อมูลอย่างน้อย HISTORY_MIN_HOURS ชั่วโมง จังหวัดที่ไม่มีข้อมูลเลยในช่วงอยู่ท้ายสุด avg=None"""
+    longest = max(ranges)
+    days_by_province = {
+        p["province_en"]: build_history_days(rows_by_province.get(p["province_en"], []), today, longest)
+        for p in PROVINCE_REGISTRY
+    }
+    out = {}
+    for n in ranges:
+        rows = []
+        for p in PROVINCE_REGISTRY:
+            days = days_by_province[p["province_en"]][-n:]
+            vals = [v for d in days for v in d["hours"] if v is not None]
+            rows.append({
+                "province_en": p["province_en"],
+                "province_th": p["province_th"],
+                "avg": round(sum(vals) / len(vals), 1) if vals else None,
+                "full_days": sum(1 for d in days if d["n"] >= HISTORY_MIN_HOURS),
+                "days": n,
+            })
+        rows.sort(key=lambda r: (r["avg"] is None, -(r["avg"] or 0)))
+        out[n] = rows
+    return out
+
+
+@app.route("/api/pm25/history/ranking", methods=["GET"])
+def api_pm25_history_ranking():
+    """อันดับฝุ่นเฉลี่ยทั้งภาค 7/30/90 วัน ตอบจาก pm25_hourly_history ทันที แล้วเติมข้อมูลทุกจังหวัดเบื้องหลัง"""
+    try:
+        rows_by_province = load_all_history_rows(max(HISTORY_RANKING_RANGES))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    refresh_all_history_in_background()
+    ranking = build_history_ranking(rows_by_province, get_thai_now().date())
+    return jsonify({
+        "ranges": {str(n): rows for n, rows in ranking.items()},
+        "min_hours": HISTORY_MIN_HOURS,
+        "stale": any(history_refresh_failed_recently(p["province_en"]) for p in PROVINCE_REGISTRY),
+    })
 
 
 @app.route("/api/provinces", methods=["GET"])

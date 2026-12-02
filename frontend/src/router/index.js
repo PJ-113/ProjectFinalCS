@@ -13,6 +13,12 @@ const router = createRouter({
       component: DashboardMap,
     },
     {
+      // ค่าฝุ่นที่วัดได้จริงย้อนหลัง 7/30/90 วัน (CHANGELOG 308) ไม่ต้อง login
+      path: '/history',
+      name: 'history',
+      component: () => import('../views/HistoryView.vue'),
+    },
+    {
       path: '/compare',
       name: 'compare',
       component: () => import('../views/CompareView.vue'),
