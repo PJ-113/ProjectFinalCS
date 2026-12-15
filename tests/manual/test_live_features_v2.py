@@ -159,7 +159,7 @@ def main():
     # --- T9: get_recent_series (cache + strict) ---
     fetch_calls = []
     real_fetch = app.fetch_recent_pm25_openaq
-    def fake_fetch(sensor_id, hours_back=72, offset_hours=0):
+    def fake_fetch(sensor_id, hours_back=72, offset_hours=0, deadline=None):
         fetch_calls.append(sensor_id)
         return make_df(T)
     app.fetch_recent_pm25_openaq = fake_fetch
@@ -171,7 +171,7 @@ def main():
     assert len(fetch_calls) == 1, "ครั้งที่ 2 ต้องใช้ cache"
     app.get_recent_series("loei", strict=True, max_age_s=0)
     assert len(fetch_calls) == 2, "max_age_s=0 ต้องดึงใหม่"
-    def failing_fetch(sensor_id, hours_back=72, offset_hours=0):
+    def failing_fetch(sensor_id, hours_back=72, offset_hours=0, deadline=None):
         raise RuntimeError("OpenAQ down")
     app.fetch_recent_pm25_openaq = failing_fetch
     try:
@@ -276,7 +276,7 @@ def main():
     offsets_seen = []
     real_fetch2, real_switch, real_fb2 = app.fetch_recent_pm25_openaq, app.USE_TIMESTAMP_OFFSET, app.USE_INPUT_FALLBACK
     app.USE_INPUT_FALLBACK = False  # ไม่เขียนไฟล์ cache จริงด้วยข้อมูลสังเคราะห์
-    app.fetch_recent_pm25_openaq = lambda sensor_id, hours_back=72, offset_hours=0: (offsets_seen.append(offset_hours) or make_df(now_h))
+    app.fetch_recent_pm25_openaq = lambda sensor_id, hours_back=72, offset_hours=0, deadline=None: (offsets_seen.append(offset_hours) or make_df(now_h))
     try:
         for switch, prov_, expected in ((False, "surin", 0), (True, "surin", 23), (True, "khonkaen", 0)):
             app.USE_TIMESTAMP_OFFSET = switch
@@ -297,12 +297,12 @@ def main():
         "maybe_generate_daily_nlg", "get_today_daily_nlg")}
     app.fetch_current_weather_openmeteo = lambda lat, lon: weather
     app.get_fire_hotspots = lambda: (None, "unavailable")
-    app.fetch_rolling_r2_lookup = lambda province: {}
+    app.fetch_rolling_r2_lookup = lambda province, N=24: {}
     app.log_predictions = lambda at, rows, province: logged["pred"].append((province, len(rows), {r["model_used"] for r in rows}))
-    app.log_notification_snapshot = lambda at, pm, province: logged["notif"].append(province)
+    app.log_notification_snapshot = lambda at, pm, province, trend_direction=None, trend_period=None: logged["notif"].append(province)
     app.backfill_actuals = lambda df, province: None
     app.maybe_generate_daily_nlg = lambda *a, **k: logged.setdefault("nlg", []).append(a[-1])
-    app.get_today_daily_nlg = lambda risk_group, province: {}
+    app.get_today_daily_nlg = lambda risk_group, province, table="daily_nlg_log": {}
     ok_neighbor = {"status": "ok", "policy": "k1_exact", "neighbors_used": [rank[0]], "pm25_neighbor_avg": 12.0, "nb_trend_12h": 1.0}
     none_neighbor = {"status": "no_fresh_neighbor", "policy": None, "neighbors_used": [], "pm25_neighbor_avg": np.nan, "nb_trend_12h": np.nan}
     try:

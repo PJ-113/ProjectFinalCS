@@ -277,6 +277,34 @@ const errorMessage = ref("");
 const current = ref({ pm25: "-", datetime_th: "-", status: "" });
 const currentWeather = ref({ temp_c: null, humidity_pct: null, wind_speed_kmh: null });
 const dailySummary = ref({ daily_avg_pm25: null, explanation: "", generated_at_th: null });
+// สรุปวันนี้ฉบับ Local LLM ไว้เทียบกับฉบับหลัก (CHANGELOG 338) null = backend ปิดการเทียบ แสดงข้อความเดียวแบบเดิม
+const dailySummaryLocal = ref(null);
+// ซ่อนฉบับ Typhoon บนหน้าเว็บ ให้เหลือแต่ Gemini (ผู้ใช้ขอ 2026-12-14, CHANGELOG 352)
+// backend ยังสร้างและเก็บลง daily_nlg_local_log ต่อ แค่ไม่แสดง ตั้ง true เพื่อให้ปุ่มสลับกลับมา
+const SHOW_LOCAL_SUMMARY = false;
+const localSummaryShown = computed(() => (SHOW_LOCAL_SUMMARY ? dailySummaryLocal.value : null));
+// ปุ่มสลับดูสรุปทีละแหล่ง (ชั่วคราว ระหว่างเทียบ Gemini กับ Typhoon) จำค่าที่เลือกไว้ในเบราว์เซอร์นี้
+// localStorage อาจใช้ไม่ได้ (โหมดส่วนตัว) จึงครอบ try ไว้ อ่านไม่ได้ก็เริ่มที่ Gemini
+const SUMMARY_SOURCE_KEY = "pm25.summarySource";
+const SUMMARY_SOURCES = [
+  { id: "gemini", label: "Gemini" },
+  { id: "local", label: "Typhoon" },
+];
+const summarySource = ref((() => {
+  try {
+    return localStorage.getItem(SUMMARY_SOURCE_KEY) === "local" ? "local" : "gemini";
+  } catch {
+    return "gemini";
+  }
+})());
+function setSummarySource(id) {
+  summarySource.value = id;
+  try {
+    localStorage.setItem(SUMMARY_SOURCE_KEY, id);
+  } catch {
+    /* เก็บไม่ได้ก็แค่ไม่จำ */
+  }
+}
 const forecast = ref([]);
 // เส้นเวลา 49 จุด (ย้อนหลัง 24 ชม. + ตอนนี้ + พยากรณ์ 24 ชม.) จาก data.hourly_timeline ใช้กับกราฟรายชั่วโมง
 const hourlyTimeline = ref([]);
@@ -299,6 +327,8 @@ const riskAlert = ref(null);
 const riskHorizonSet = ref(new Set());
 const trendDirection = ref(null);
 const trendPeriod = ref(null);
+const trendDay = ref(null);
+const trendAtRisk = ref(false);
 // สถานะข้อมูลที่ใช้พยากรณ์ (data_quality จาก /api/forecast) target_stale = ค่าล่าสุดของจังหวัดนี้เก่ากว่า 6 ชม.
 const dataQuality = ref({ target_stale: false, target_age_hours: 0 });
 // รวม banner คุณภาพข้อมูล (target_stale/input_imputed/stale_cache-climatology/fallbackHorizons) เป็นอันเดียว
@@ -551,7 +581,7 @@ const fallbackTimesText = computed(() =>
 
 // คำเตือนฝุ่นสูง ใช้ builder เดียวกับกระดิ่งใน AppHeader.vue (notifications.js) ข้อความจึงตรงกัน
 const riskAlertText = computed(() => (riskAlert.value ? buildRiskAlert(riskAlert.value, riskGroup.value) : null));
-const improvingTrendMessage = computed(() => buildImprovingTrendMessage(trendPeriod.value));
+const improvingTrendMessage = computed(() => buildImprovingTrendMessage(trendPeriod.value, trendDay.value, trendAtRisk.value));
 
 // รายการ "ข้อควรทราบเรื่องคุณภาพข้อมูล" เรียงตามลำดับความสำคัญที่ตกลงกันไว้: สถานีขัดข้อง > ใช้ค่าประมาณ >
 // ข้อมูลสำรอง (stale_cache/climatology) > ชั่วโมงที่ใช้ค่าคงที่ (fallbackHorizons) เนื้อหาข้อความเดิมของแต่ละ
@@ -783,6 +813,7 @@ async function loadForecast() {
     current.value = data.current;
     currentWeather.value = data.current_weather || {};
     dailySummary.value = data.daily_summary || {};
+    dailySummaryLocal.value = data.daily_summary_local || null;
     forecast.value = data.forecast;
     bestTime.value = data.best_time ?? null;
     hourlyTimeline.value = data.hourly_timeline || [];
@@ -801,6 +832,8 @@ async function loadForecast() {
     riskHorizonSet.value = new Set(data.risk_horizons || []);
     trendDirection.value = data.trend_direction ?? null;
     trendPeriod.value = data.trend_period ?? null;
+    trendDay.value = data.trend_day ?? null;
+    trendAtRisk.value = data.trend_at_risk ?? false;
     dataQuality.value = data.data_quality || { target_stale: false, target_age_hours: 0 };
     provinceInfo.value = data.province || { th: "", en: "", is_zero_shot: false };
     riskScoreConfig.value = data.risk_score_config || null;
@@ -858,6 +891,9 @@ async function refreshCurrentPm25() {
   if (data && provinceState.selected === province) {
     current.value = { pm25: data.pm25, datetime_th: data.datetime_th, status: data.status };
   }
+  // หมุดแผนที่ตอนดูค่าปัจจุบันใช้ Air4Thai ชุดเดียวกับการ์ดนี้ (CHANGELOG 325) รีเฟรชรอบเดียวกัน
+  // ไม่งั้นเปิดหน้าทิ้งไว้ การ์ดเปลี่ยนแต่หมุดค้างค่าตอนเปิดหน้า ตอนดูค่าพยากรณ์ (horizon > 0) ไม่ต้องรีเฟรช
+  if (overviewHorizon.value === 0 && markerByProvince.size > 0) loadOverview();
 }
 
 onMounted(() => {
@@ -879,7 +915,7 @@ defineExpose({ loadForecast });
           <span class="province-chip-name">{{ (isEn() ? provinceName(provinceState.list.find((p) => p.province_en === provinceInfo.en)) : provinceInfo.th) || provinceInfo.th || "..." }}</span>
           <ChevronDown :size="16" :stroke-width="2" aria-hidden="true" />
         </button>
-        <span class="page-title">{{ t('พยากรณ์ PM2.5') }}</span>
+        <!--<span class="page-title">{{ t('พยากรณ์ PM2.5') }}</span> -->
       </div>
 
       <!-- ภาพรวมทั้งภาค (ย้ายมาจาก MapView.vue โหลดและแสดงแยกจากการ์ดพยากรณ์ข้างล่าง)
@@ -992,7 +1028,7 @@ defineExpose({ loadForecast });
 
           <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) — แสดงได้แม้มีคำเตือนฝุ่นสูงหรือ banner คุณภาพข้อมูลอยู่ด้วย ไม่ขัดกัน
                วางไว้ท้ายสุดตามลำดับความสำคัญที่ตกลงกัน ให้รายการจบด้วยข่าวดีเมื่อมี ไม่ใช่คำเตือนค้างอยู่ -->
-          <div v-if="trendDirection === 'down'" class="banner banner-good">
+          <div v-if="trendDirection === 'down'" class="banner" :class="trendAtRisk ? 'banner-info' : 'banner-good'">
             <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
             <div class="banner-text">{{ improvingTrendMessage }}</div>
           </div>
@@ -1024,7 +1060,6 @@ defineExpose({ loadForecast });
               </div>
               <div class="scale-ends"><span>{{ t('ดีมาก') }}</span><span>{{ t('มีผลกระทบ') }}</span></div>
             </div>
-            <p class="hero-note">{{ t('ค่ารายชั่วโมงล่าสุด ไม่ใช่ค่าเฉลี่ย 24 ชม. แบบ AQI ทางการ') }}</p>
 
             <div v-if="currentWeather.temp_c != null" class="stat-tiles">
               <div class="stat-tile">
@@ -1050,16 +1085,47 @@ defineExpose({ loadForecast });
 
           <!-- สรุปวันนี้ -->
           <section v-if="SHOW_EXTRA_CARDS" class="card">
-            <div class="summary-eyebrow">
-              <Sparkles :size="18" :stroke-width="2" aria-hidden="true" />
-              <!-- เวลาที่สร้างสรุปจริงจาก backend ยังไม่มีสรุปหรือไม่รู้เวลาก็ไม่ใส่เวลา -->
-              <span v-if="dailySummary.generated_at_th">{{ t('สรุปวันนี้ · อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
-              <span v-else>{{ t('สรุปวันนี้') }}</span>
+            <!-- แถวหัวการ์ด: ชื่อการ์ดชิดซ้าย ปุ่มสลับแหล่งสรุปชิดขวา (ช่วงเทียบสองโมเดล ชั่วคราว)
+                 ปิดการเทียบที่ backend (dailySummaryLocal = null) ปุ่มหายไป เหลือหัวการ์ดแบบเดิม -->
+            <div class="summary-head">
+              <div class="summary-eyebrow">
+                <Sparkles :size="18" :stroke-width="2" aria-hidden="true" />
+                <!-- เวลาที่สร้างสรุปจริงจาก backend ยังไม่มีสรุปหรือไม่รู้เวลาก็ไม่ใส่เวลา -->
+                <span v-if="dailySummary.generated_at_th && !localSummaryShown">{{ t('สรุปวันนี้ · อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
+                <span v-else>{{ t('สรุปวันนี้') }}</span>
+              </div>
+              <div v-if="localSummaryShown" class="summary-switch" role="group" :aria-label="t('แหล่งที่สร้างสรุป')">
+                <button
+                  v-for="s in SUMMARY_SOURCES"
+                  :key="s.id"
+                  type="button"
+                  :aria-pressed="summarySource === s.id"
+                  @click="setSummarySource(s.id)"
+                >{{ s.label }}</button>
+              </div>
             </div>
             <div class="summary-value">
               {{ dailyAvgDisplay }}<span class="summary-unit"> {{ t('µg/m³ ค่าเฉลี่ยพยากรณ์ 24 ชม.') }}</span>
             </div>
-            <p class="summary-text">{{ dailyTextDisplay }}</p>
+            <!-- ข้อความของแหล่งที่เลือก ใต้ค่าเฉลี่ยบอกเวลาสร้าง และป้ายถ้าเป็นข้อความสำรอง -->
+            <template v-if="localSummaryShown">
+              <div v-if="summarySource === 'gemini'" class="summary-source">
+                <div class="summary-source-label">
+                  <span v-if="dailySummary.generated_at_th">{{ t('อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
+                  <span v-if="dailySummary.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
+                </div>
+                <p class="summary-text">{{ dailyTextDisplay }}</p>
+              </div>
+              <div v-else class="summary-source">
+                <div class="summary-source-label">
+                  <span>{{ t('ประมวลผลบนเครื่อง') }}</span>
+                  <span v-if="dailySummaryLocal.generated_at_th">{{ t('อัปเดต {time}', { time: clock(dailySummaryLocal.generated_at_th) }) }}</span>
+                  <span v-if="dailySummaryLocal.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
+                </div>
+                <p class="summary-text">{{ dailySummaryLocal.generated_at_th ? dailySummaryLocal.explanation : t('กำลังเตรียมข้อมูลสำหรับวันนี้') }}</p>
+              </div>
+            </template>
+            <p v-else class="summary-text">{{ dailyTextDisplay }}</p>
             <!-- สรุปรายวันสร้างโดย Gemini เป็นภาษาไทยอย่างเดียว (การแปลรอบนี้ทำแค่ UI) -->
             <p v-if="isEn()" class="disclaimer-text">Daily summary is available in Thai only.</p>
             <!-- ข้อความเตือนทางการแพทย์ แยกจากเนื้อหาสรุปด้วยเส้นคั่นกับไอคอน ให้อ่านออกชัดว่าเป็นหมายเหตุ
@@ -1473,7 +1539,6 @@ defineExpose({ loadForecast });
 }
 .scale-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
 
-.hero-note { margin: -6px 0 0; font-size: 0.75rem; color: var(--muted); }
 
 .stat-tiles { display: flex; gap: 8px; padding-top: 4px; }
 .stat-tile {
@@ -1770,6 +1835,27 @@ defineExpose({ loadForecast });
 /* margin-left: ช่องว่างใน span ที่ฟอนต์ 0.85rem แคบไป ดูติดกับตัวเลขใหญ่ */
 .summary-unit { font-family: var(--font-sans); font-weight: 400; font-size: 0.85rem; color: var(--muted); margin-left: 0.3em; }
 .summary-text { margin: 0; font-size: 0.95rem; line-height: 1.6; }
+/* ช่วงเทียบสองโมเดล: ปุ่มสลับแบบแคปซูลมุมขวาบน (หน้าตาเดียวกับ .range-seg ในหน้าเทียบผล) แล้วแสดงทีละแหล่ง
+   flex-wrap: จอแคบมากจนไม่พอ ปุ่มตกลงไปบรรทัดใต้ชื่อการ์ดแทนการดันการ์ดให้กว้าง */
+.summary-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.summary-switch { display: inline-flex; flex-shrink: 0; background: var(--track); border-radius: 999px; padding: 2px; gap: 2px; }
+.summary-switch button {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  min-height: 26px;
+  cursor: pointer;
+}
+.summary-switch button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.summary-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.summary-source { padding: 10px 0 4px; }
+.summary-source-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; font-size: 0.8rem; color: var(--muted); }
+.summary-tag { padding: 1px 8px; border-radius: 999px; background: var(--line); color: var(--muted); font-size: 0.75rem; }
 
 /* โครงตอนโหลด ทำให้หน้าตาเหมือนการ์ดจริงแต่ละใบ (ไม่ใช่กรอบเปล่า) หน้าจะได้ไม่กระโดดตอนเปลี่ยนเป็นเนื้อหาจริง
    ความสูงรวมควรใกล้ของจริงที่สุด */

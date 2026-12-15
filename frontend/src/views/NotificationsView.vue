@@ -77,7 +77,7 @@ const items = computed(() =>
           </div>
           <div v-if="item.summary.note" class="history-note">{{ item.summary.note }}</div>
           <div v-if="item.summary.transitionNote" class="history-note">{{ item.summary.transitionNote }}</div>
-          <div v-if="item.summary.goodNews" class="history-note history-note-good">{{ item.summary.goodNews }}</div>
+          <div v-if="item.summary.goodNews" class="history-note" :class="{ 'history-note-good': !item.summary.goodNewsAtRisk }">{{ item.summary.goodNews }}</div>
         </li>
       </ul>
     </div>

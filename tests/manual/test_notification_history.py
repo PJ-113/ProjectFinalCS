@@ -79,11 +79,18 @@ def test_notification_history_basic(app):
     try:
         base_h1 = app.effective_threshold_for("ทั่วไป")
 
+        # แถวนำ: ระดับเดียวกับแถว 1 (ดีมาก) ไม่มีค่าพยากรณ์ ไม่นับในการตรวจ (CHANGELOG 323)
+        # ไม่มีแถวนี้ แถว 1 จะถูกเทียบระดับกับแถวจริงล่าสุดของขอนแก่น ถ้าแถวจริงเป็นระดับอื่นก็นับเป็น
+        # "ระดับเปลี่ยน" แถว 1 จึงโผล่ในกลุ่มทั่วไปด้วย ผลขึ้นกับค่าฝุ่นจริงวันนั้น (test ล้มเป็นพักๆ ตั้งแต่ 2026-11-23)
+        # แถวนำเองอาจโผล่ได้ด้วยเหตุผลเดียวกัน จึงตัดออกจากผลด้วย LEAD_IN_TH
+        insert_snapshot(app, f"{_TEST_MARKER}01-01T00:00:00+00:00", 14.0, [])
+        LEAD_IN_TH = "2100-01-01 07:00"
+
         # แถว 1: ชายขอบ — เกิน threshold กลุ่มเปราะบาง (base-10) แต่ไม่เกินของทั่วไป (base)
         # แถมมี horizon อื่นที่ใช้ MODEL_NAIVE (ค่าต่ำ ไม่เสี่ยง) ไว้เช็ค fallback_horizons metadata
         borderline_pm25 = base_h1 - 5.0
         insert_snapshot(
-            app, f"{_TEST_MARKER}01-01T00:00:00+00:00", 15.0,
+            app, f"{_TEST_MARKER}01-01T01:00:00+00:00", 15.0,
             [(1, borderline_pm25, app.MODEL_LGB), (2, 10.0, app.MODEL_NAIVE)],
         )
 
@@ -115,10 +122,12 @@ def test_notification_history_basic(app):
             r = client.get("/api/notifications?limit=100")
             all_ok &= check(f"{rg}: GET /api/notifications -> 200", r.status_code == 200)
             body = r.get_json()
-            results[rg] = {row["recorded_at_th"]: row for row in body if row["recorded_at_th"].startswith("2100")}
+            results[rg] = {row["recorded_at_th"]: row for row in body
+                           if row["recorded_at_th"].startswith("2100") and row["recorded_at_th"] != LEAD_IN_TH}
 
         r = guest_client.get("/api/notifications?limit=100")
-        guest_results = {row["recorded_at_th"]: row for row in r.get_json() if row["recorded_at_th"].startswith("2100")}
+        guest_results = {row["recorded_at_th"]: row for row in r.get_json()
+                         if row["recorded_at_th"].startswith("2100") and row["recorded_at_th"] != LEAD_IN_TH}
 
         # กรอง key เฉพาะ marker rows (แปลง UTC -> ไทยแล้วดูแค่ prefix วันที่)
         def keys_for(rg_results):

@@ -65,6 +65,22 @@ python app.py
 > ระหว่างพัฒนา frontend: `cd frontend && npm run dev` (hot-reload + proxy `/api` ไป :5000)
 > รันคู่กับ `python app.py`
 
+### Local LLM สำหรับสรุปวันนี้ (Ollama)
+
+สรุปวันนี้ฉบับ local (Typhoon 2 8B) ต้องมี [Ollama](https://ollama.com) รันอยู่บนเครื่องเดียวกับ `app.py` (CHANGELOG 338) ถ้าไม่มี แอปยังรันได้ตามปกติ ส่วนฉบับ local จะไม่ถูกสร้าง และระบบจะลองใหม่รอบถัดไป
+
+```bash
+winget install Ollama.Ollama                              # หรือโหลดจาก ollama.com
+ollama pull scb10x/llama3.1-typhoon2-8b-instruct           # ~4.9 GB
+ollama list                                                # ต้องเห็นโมเดลนี้ และ server ตอบที่ http://127.0.0.1:11434
+```
+
+- ต้องมี GPU ที่มี VRAM อย่างน้อย 8 GB (วัดบน RTX 5060 Laptop 8 GB: โมเดลใช้ ~6 GB) ถ้ารันบน CPU จะช้ามาก
+- สวิตช์ใน `app.py`:
+    - `NLG_PROVIDER`: ตัวหลักใน `daily_summary`
+    - `NLG_COMPARE_LOCAL`: สร้างและแสดงฉบับ local คู่กัน
+    - `LOCAL_LLM_MODEL`: ชื่อโมเดลใน Ollama
+
 ## โครงสร้างโปรเจกต์
 
 ```

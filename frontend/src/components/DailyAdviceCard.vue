@@ -1,61 +1,57 @@
 <script setup>
-import { computed, ref, watch } from "vue";
-import { Check, Eye, Fan, Pill } from "@lucide/vue";
+import { computed } from "vue";
+import { Check } from "@lucide/vue";
 import { t } from "../i18n";
 
-// การ์ด "คำแนะนำวันนี้" แสดงวิธีป้องกันตัวเป็นไอคอน แตะแล้วเห็นประโยคเต็ม
-// id มาจาก advice_config ของ /api/forecast (กฎอยู่ที่ PROTECTIVE_ADVICE_RULES ใน app.py ที่เดียว)
-// DashboardMap.vue เลือกแถวตามระดับฝุ่นตอนนี้ ไฟล์นี้รู้แค่ว่า id ไหนใช้ไอคอนและข้อความอะไร (แปลผ่าน t())
+// การ์ด "คำแนะนำวันนี้" แสดงวิธีป้องกันตัวเป็นช่องภาพประกอบ 2 คอลัมน์ แต่ละช่องมีชื่อกับประโยคสั้นให้อ่านได้ทันที
+// (CHANGELOG 346: เดิมเป็นไอคอนในวงกลม แตะแล้วเห็นประโยคเต็ม ผู้สูงอายุอาจไม่รู้ว่าต้องแตะ)
+// id มาจาก advice_config ของ /api/forecast (กฎอยู่ที่ PROTECTIVE_ADVICE_RULES ใน app.py ที่เดียว ไม่เกิน 4 ข้อ)
+// DashboardMap.vue เลือกแถวตามระดับฝุ่นตอนนี้ ไฟล์นี้รู้แค่ว่า id ไหนใช้ภาพและข้อความอะไร (แปลผ่าน t())
 // ไม่ได้ทำเป็น checklist ไม่มีให้ติ๊ก และไม่จำว่าทำแล้วหรือยัง
-// สีไอคอนกับกล่องข้อความเป็นสีกลาง (--track/--ink) ไม่เปลี่ยนตามระดับฝุ่น เคยใช้ --hero-bg แล้วตอนระดับ "ดี"
-// ไอคอนข้อควรระวังกลายเป็นสีเขียว ดูเหมือนบอกว่าปลอดภัย สีเขียวจึงเก็บไว้ใช้กับสถานะ
+// สีภาพกับช่องเป็นสีกลาง (--ground/--track/--card/--ink) ไม่เปลี่ยนตามระดับฝุ่น เคยใช้ --hero-bg แล้วตอนระดับ "ดี"
+// ภาพข้อควรระวังกลายเป็นสีเขียว ดูเหมือนบอกว่าปลอดภัย สีเขียวจึงเก็บไว้ใช้กับสถานะ
 // "ปกติ ไม่มีข้อควรระวังพิเศษ" อย่างเดียว ระดับฝุ่นดูจากสีการ์ด PM2.5 ด้านบน
 const props = defineProps({
   ids: { type: Array, required: true },
   riskGroup: { type: String, default: "ทั่วไป" },
 });
 
-// lucide ไม่มีไอคอนหน้ากาก N95 และหน้าต่าง เลยวาด SVG เองใน template (kind = 'mask' | 'n95' | 'window')
+// ภาพวาดเองทั้งชุดใน template (kind) เส้นหนา 2 สีตัวหนังสือ พื้นในภาพเป็น --card/--track ให้ใช้ได้ทั้งธีมสว่างและมืด
+// note คือประโยคสั้นใต้ชื่อ ไม่ขึ้นต้นซ้ำกับชื่อ (ชื่อบอกว่าทำอะไรแล้ว)
 const ITEMS = {
-  mask: { kind: "mask", label: "สวมหน้ากาก", sentence: "สวมหน้ากากป้องกันฝุ่นเมื่อออกนอกอาคาร" },
-  n95: { kind: "n95", label: "หน้ากาก N95", sentence: "สวมหน้ากาก N95 เมื่อจำเป็นต้องออกนอกอาคาร" },
-  window: { kind: "window", label: "ปิดหน้าต่าง", sentence: "ปิดประตูหน้าต่าง ลดฝุ่นที่เข้ามาในบ้าน" },
-  purifier: { icon: Fan, label: "เครื่องฟอกอากาศ", sentence: "เปิดเครื่องฟอกอากาศในห้องที่อยู่ประจำ (ถ้ามี)" },
+  mask: { kind: "mask", label: "สวมหน้ากาก", note: "ป้องกันฝุ่นเมื่อออกนอกอาคาร" },
+  n95: { kind: "n95", label: "หน้ากาก N95", note: "สวมเมื่อจำเป็นต้องออกนอกอาคาร" },
+  window: { kind: "window", label: "ปิดหน้าต่าง", note: "ปิดประตูหน้าต่าง ลดฝุ่นเข้าบ้าน" },
+  purifier: { kind: "purifier", label: "เครื่องฟอกอากาศ", note: "เปิดในห้องที่อยู่ประจำ (ถ้ามี)" },
   symptom: {
-    icon: Eye,
+    kind: "symptom",
     label: "สังเกตอาการ",
-    sentenceByGroup: {
-      "ทั่วไป": "สังเกตอาการระคายเคืองตา จมูก หรือไอ",
-      "เด็ก-ผู้สูงอายุ": "คอยสังเกตอาการไอ หายใจลำบาก หรือระคายเคืองตาของเด็กและผู้สูงอายุ",
-      "มีโรคประจำตัว": "สังเกตอาการแน่นหน้าอก หายใจลำบาก ถ้าผิดปกติให้พบแพทย์",
+    noteByGroup: {
+      "ทั่วไป": "ระคายเคืองตา จมูก หรือไอ",
+      "เด็ก-ผู้สูงอายุ": "เด็กและผู้สูงอายุไอ หายใจลำบาก หรือระคายเคืองตา",
+      "มีโรคประจำตัว": "แน่นหน้าอก หายใจลำบาก ถ้าผิดปกติให้พบแพทย์",
     },
   },
-  medicine: { icon: Pill, label: "พกยาประจำตัว", sentence: "พกยาประจำตัว เช่น ยาพ่นขยายหลอดลม ติดตัวไว้เสมอ" },
+  medicine: { kind: "medicine", label: "พกยาประจำตัว", note: "เช่น ยาพ่นขยายหลอดลม ติดตัวไว้เสมอ" },
 };
 
-const items = computed(() =>
-  props.ids
+const items = computed(() => {
+  const list = props.ids
     .filter((id) => ITEMS[id]) // id ที่ยังไม่รู้จัก (backend ใหม่กว่า) ข้ามไป การ์ดไม่พัง
     .map((id) => {
       const def = ITEMS[id];
-      const sentence = def.sentenceByGroup
-        ? def.sentenceByGroup[props.riskGroup] || def.sentenceByGroup["ทั่วไป"]
-        : def.sentence;
-      return { id, kind: def.kind, icon: def.icon, label: t(def.label), sentence: t(sentence) };
-    }),
-);
-
-const picked = ref(0);
-// ระดับฝุ่นหรือกลุ่มเสี่ยงเปลี่ยน (เช่นค่าตอนนี้อัปเดตทุก 2 นาที) ชุดไอคอนจะเปลี่ยน ให้กลับไปเลือกอันแรก
-watch(() => props.ids.join(","), () => { picked.value = 0; });
-
-const detail = computed(() => items.value[Math.min(picked.value, items.value.length - 1)]?.sentence ?? "");
+      const note = def.noteByGroup ? def.noteByGroup[props.riskGroup] || def.noteByGroup["ทั่วไป"] : def.note;
+      return { id, kind: def.kind, label: t(def.label), note: t(note) };
+    });
+  // จำนวนคี่ (1 หรือ 3 ข้อ): ช่องสุดท้ายกินเต็มแถวแบบแนวนอน จะได้ไม่มีช่องว่างครึ่งแถว
+  return list.map((it, i) => ({ ...it, wide: list.length % 2 === 1 && i === list.length - 1 }));
+});
 </script>
 
 <template>
-  <section class="advice-card" :aria-label="t('คำแนะนำวันนี้')">
+  <section class="advice-card" aria-labelledby="advice-title">
     <div class="advice-head">
-      <h2>{{ t("คำแนะนำวันนี้") }}</h2>
+      <h2 id="advice-title">{{ t("คำแนะนำวันนี้") }}</h2>
       <span class="advice-group">{{ t("สำหรับกลุ่ม{group}", { group: t(riskGroup) }) }}</span>
     </div>
 
@@ -64,28 +60,59 @@ const detail = computed(() => items.value[Math.min(picked.value, items.value.len
       <span class="advice-ok-text">{{ t("ปกติ — ไม่มีอะไรต้องระวังเป็นพิเศษ") }}</span>
     </div>
 
-    <template v-else>
-      <div class="advice-strip" :class="{ 'advice-strip-full': items.length >= 4 }" role="group" :aria-label="t('คำแนะนำ แตะเพื่อดูรายละเอียด')">
-        <button
-          v-for="(it, i) in items"
-          :key="it.id"
-          type="button"
-          class="advice-item"
-          :class="{ active: picked === i }"
-          :aria-pressed="picked === i"
-          @click="picked = i"
-        >
-          <span class="advice-circle" aria-hidden="true">
-            <component v-if="it.icon" :is="it.icon" :size="26" :stroke-width="2" />
-            <svg v-else-if="it.kind === 'mask'" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="4" y="9" width="16" height="9" rx="4" /><path d="M4 12c-1.5 0-2 1-2 2M20 12c1.5 0 2 1 2 2M8 13h8" /></svg>
-            <svg v-else-if="it.kind === 'n95'" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11c0-1 1-2 2-2 2 0 4-2 6-2s4 2 6 2c1 0 2 1 2 2v2c0 3-4 6-8 6s-8-3-8-6z" /><path d="M9 13h6M10 16h4" /></svg>
-            <svg v-else-if="it.kind === 'window'" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M12 4v16M4 12h16" /></svg>
-          </span>
+    <ul v-else class="advice-grid">
+      <li v-for="it in items" :key="it.id" class="advice-tile" :class="{ 'advice-tile-wide': it.wide }">
+        <span class="advice-art" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <!-- หน้ากากอนามัย: แผ่นจีบ 2 เส้น + สายคล้องหู -->
+            <template v-if="it.kind === 'mask'">
+              <path d="M11 18c-6 0-7 11 0 12M37 18c6 0 7 11 0 12" />
+              <rect x="11" y="14" width="26" height="20" rx="6" class="fill-card" />
+              <path d="M16 21h16M16 27h16" />
+            </template>
+            <!-- N95: ทรงถ้วย มีรอยพับกลางกับวาล์ว + สายรัด -->
+            <template v-else-if="it.kind === 'n95'">
+              <path d="M10 19 4 14M38 19l6-5M10 28l-5 5M38 28l5 5" />
+              <path d="M10 21c0-6 6-10 14-10s14 4 14 10c0 9-6 15-14 15s-14-6-14-15z" class="fill-card" />
+              <path d="M24 11.5v24" />
+              <circle cx="31" cy="25" r="3.2" class="fill-track" />
+            </template>
+            <!-- หน้าต่างปิด ฝุ่นอยู่ข้างนอก -->
+            <template v-else-if="it.kind === 'window'">
+              <rect x="8" y="8" width="26" height="32" rx="3" class="fill-card" />
+              <path d="M21 8v32M8 24h26M24 30v4" />
+              <g class="fill-ink" stroke="none">
+                <circle cx="40" cy="12" r="1.6" /><circle cx="44" cy="18" r="1.6" /><circle cx="39" cy="23" r="1.6" />
+                <circle cx="43.5" cy="29" r="1.6" /><circle cx="39.5" cy="35" r="1.6" />
+              </g>
+            </template>
+            <!-- เครื่องฟอกอากาศ: ช่องลม พัดลม และลมที่ออกมา -->
+            <template v-else-if="it.kind === 'purifier'">
+              <rect x="11" y="9" width="20" height="32" rx="5" class="fill-card" />
+              <path d="M16 15h10M16 19h10" />
+              <circle cx="21" cy="30" r="5" class="fill-track" />
+              <path d="M21 27v6M18 30h6M35 14c3 2 3 6 0 8M39 11c5 4 5 10 0 14" />
+            </template>
+            <!-- สังเกตอาการ: ปอด -->
+            <template v-else-if="it.kind === 'symptom'">
+              <path d="M21 18c-4-2-9 2-11 9s-1 13 3 13 8-3 8-8z" class="fill-card" />
+              <path d="M27 18c4-2 9 2 11 9s1 13-3 13-8-3-8-8z" class="fill-card" />
+              <path d="M24 7v15M24 22l-3 3M24 22l3 3" />
+            </template>
+            <!-- ยาพ่นขยายหลอดลม: หลอดยา + ตัวกด + ละอองยา -->
+            <template v-else-if="it.kind === 'medicine'">
+              <rect x="19" y="5" width="11" height="19" rx="3.5" class="fill-track" />
+              <path d="M16 22h17v14a4 4 0 0 1-4 4h-5l-8 4V22z" class="fill-card" />
+              <path d="M36 30h4M36 34l3 2M36 26l3-2" />
+            </template>
+          </svg>
+        </span>
+        <span class="advice-text">
           <span class="advice-label">{{ it.label }}</span>
-        </button>
-      </div>
-      <p class="advice-detail" aria-live="polite">{{ detail }}</p>
-    </template>
+          <span class="advice-note">{{ it.note }}</span>
+        </span>
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -116,59 +143,46 @@ const detail = computed(() => items.value[Math.min(picked.value, items.value.len
 }
 .advice-group { font-size: 0.78rem; color: var(--muted); }
 
-.advice-strip {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-start;
-}
-.advice-strip-full { justify-content: space-between; gap: 0; }
-
-.advice-item {
-  width: 76px;
-  min-height: 44px;
+/* ช่องภาพประกอบ 2 คอลัมน์ พื้นช่องเป็นสีพื้นหน้า (--ground) ไม่มีเส้นขอบ จะได้ไม่ดูเป็นการ์ดซ้อนการ์ด */
+.advice-grid {
+  list-style: none;
+  margin: 0;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font-family: inherit;
-  cursor: pointer;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.advice-tile {
+  background: var(--ground);
+  border-radius: 18px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
-.advice-circle {
-  width: 56px;
-  height: 56px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--track);
-  color: var(--ink);
-  border: 2.5px solid transparent;
-  transition: border-color 0.15s ease;
-}
-.advice-item.active .advice-circle { border-color: var(--ink); }
-.advice-label {
-  font-size: 0.75rem;
-  line-height: 1.3;
-  text-align: center;
-  font-weight: 500;
-}
-.advice-item.active .advice-label { color: var(--ink); font-weight: 700; }
-.advice-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
+.advice-tile-wide { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 12px; }
 
-.advice-detail {
-  margin: 0;
-  padding: 12px 14px;
+.advice-art {
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
   border-radius: 14px;
   background: var(--track);
   color: var(--ink);
-  font-size: 0.9rem;
-  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
+.advice-art svg { width: 40px; height: 40px; }
+.fill-card { fill: var(--card); }
+.fill-track { fill: var(--track); }
+.fill-ink { fill: currentColor; }
+
+.advice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.advice-label { font-size: 0.95rem; font-weight: 700; line-height: 1.35; }
+/* text-wrap: pretty กันคำสุดท้ายหลุดไปอยู่บรรทัดเดียว เช่น "(ถ้า" / "มี)" */
+.advice-note { font-size: 0.82rem; line-height: 1.45; color: var(--muted); text-wrap: pretty; }
 
 .advice-ok { display: flex; align-items: center; gap: 12px; }
 .advice-ok-circle {
@@ -183,8 +197,4 @@ const detail = computed(() => items.value[Math.min(picked.value, items.value.len
   color: var(--success-ink);
 }
 .advice-ok-text { font-size: 0.95rem; font-weight: 600; color: var(--success-ink); }
-
-@media (prefers-reduced-motion: reduce) {
-  .advice-circle { transition: none; }
-}
 </style>

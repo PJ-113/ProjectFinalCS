@@ -215,8 +215,8 @@ def test_openaq_chain():
     try:
         # 1) /measurements ปกติ
         reset_openaq()
-        app.fetch_recent_pm25_openaq = lambda sid, hours_back=72, offset_hours=0: (seen["m"].append(offset_hours), df_live)[1]
-        app.fetch_recent_pm25_openaq_hours = lambda sid, hours_back=72: (seen["h"].append(1), df_hours)[1]
+        app.fetch_recent_pm25_openaq = lambda sid, hours_back=72, offset_hours=0, deadline=None: (seen["m"].append(offset_hours), df_live)[1]
+        app.fetch_recent_pm25_openaq_hours = lambda sid, hours_back=72, deadline=None: (seen["h"].append(1), df_hours)[1]
         info = {}
         out = app.get_recent_series("surin", strict=True, max_age_s=0, info=info)
         assert out is df_live and info["source"] == "live" and seen["m"] == [23] and not seen["h"], "surin ต้องส่ง offset 23"
@@ -336,7 +336,7 @@ def test_get_forecast_integration():
     app.maybe_generate_daily_nlg = lambda *a, **kw: calls.__setitem__("nlg", calls["nlg"] + 1)
     app.backfill_actuals = lambda df, province: None
     app.fetch_rolling_r2_lookup = lambda province, N=24: {}
-    app.get_today_daily_nlg = lambda risk_group, province: {"daily_avg_pm25": None, "explanation": ""}
+    app.get_today_daily_nlg = lambda risk_group, province, table="daily_nlg_log": {"daily_avg_pm25": None, "explanation": ""}
 
     def down(lat, lon):
         raise RuntimeError("Open-Meteo down")

@@ -376,13 +376,12 @@ const mini = computed(() => {
                   :aria-label="`${longDate(d.date)} PM2.5 ${d.avg ?? '-'}${isPartial(d) ? ' ' + t('(ข้อมูลไม่ครบ)') : ''}`"
                   @click="selectDay(d.date)"
                 >
-                  <span class="day-cell-time">{{ isToday(d) ? t('วันนี้') : Number(d.date.slice(8)) }}</span>
+                  <span class="day-cell-time">{{ isToday(d) ? t('วันนี้') : shortDate(d.date) }}</span>
                   <span class="day-cell-dot" :style="{ background: levelColor(d.avg) }"></span>
                   <span class="day-cell-pm">{{ f1(d.avg) }}</span>
                   <span v-if="d.date === extremes.hi" class="tag tag-high">{{ t('สูงสุด') }}</span>
                   <span v-if="d.date === extremes.lo" class="tag tag-low">{{ t('ต่ำสุด') }}</span>
                   <span v-if="isPartial(d)" class="tag tag-part">{{ t('ไม่ครบ') }}</span>
-                  <span v-if="d.date.endsWith('-01') && !isToday(d)" class="tag tag-month">{{ shortDate(d.date) }}</span>
                 </button>
               </div>
               <svg class="day-chart" :width="chartWidth" :height="CHART_H" :viewBox="`0 0 ${chartWidth} ${CHART_H}`" aria-hidden="true">
@@ -600,14 +599,13 @@ const mini = computed(() => {
 .day-cell.partial.selected { opacity: 0.85; }
 .day-cell.today { font-weight: 700; }
 .day-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.day-cell-time { font-size: 0.72rem; color: var(--muted); }
+.day-cell-time { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
 .day-cell-dot { width: 10px; height: 10px; border-radius: 50%; }
 .day-cell-pm { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tag { font-size: 0.65rem; font-weight: 700; line-height: 1; }
 .tag-high { color: var(--danger); }
 .tag-low { color: var(--lowest); }
 .tag-part { color: var(--muted); }
-.tag-month { color: var(--accent); white-space: nowrap; }
 
 .day-chart { display: block; margin-top: 4px; }
 .pm-line { fill: none; stroke: var(--w-pm25); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }

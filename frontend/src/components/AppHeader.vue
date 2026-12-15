@@ -123,6 +123,7 @@ const historyItems = computed(() =>
       <nav class="app-header-nav desktop-only" :aria-label="t('เมนูหลัก')">
         <router-link to="/" class="nav-tab" exact-active-class="nav-tab-active">{{ t('พยากรณ์') }}</router-link>
         <router-link to="/history" class="nav-tab" active-class="nav-tab-active">{{ t('ข้อมูลย้อนหลัง') }}</router-link>
+        <router-link to="/news" class="nav-tab" active-class="nav-tab-active">{{ t('ข่าว') }}</router-link>
         <router-link v-if="SHOW_COMPARE && isAdmin()" to="/compare" class="nav-tab" active-class="nav-tab-active">{{ t('เปรียบเทียบ') }}</router-link>
         <router-link v-if="SHOW_MAP" to="/map" class="nav-tab" active-class="nav-tab-active">Maps</router-link>
       </nav>
@@ -182,9 +183,10 @@ const historyItems = computed(() =>
               <span>{{ buildStationSilenceMessage(notificationState.staleHours) }}</span>
             </div>
             <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) วางไว้ท้ายสุด เพราะเรื่องความเสี่ยงกับคุณภาพข้อมูลสำคัญกว่า -->
-            <div v-if="notificationState.trendDirection === 'down'" class="notif-item notif-item-good">
+            <div v-if="notificationState.trendDirection === 'down'" class="notif-item"
+                 :class="notificationState.trendAtRisk ? 'notif-item-info' : 'notif-item-good'">
               <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
-              <span>{{ buildImprovingTrendMessage(notificationState.trendPeriod) }}</span>
+              <span>{{ buildImprovingTrendMessage(notificationState.trendPeriod, notificationState.trendDay, notificationState.trendAtRisk) }}</span>
             </div>
             <div
               v-if="!riskAlertText && !notificationState.transition
@@ -209,7 +211,7 @@ const historyItems = computed(() =>
               </span>
               <span v-if="item.summary.note" class="notif-history-note">{{ item.summary.note }}</span>
               <span v-if="item.summary.transitionNote" class="notif-history-note">{{ item.summary.transitionNote }}</span>
-              <span v-if="item.summary.goodNews" class="notif-history-note notif-history-note-good">{{ item.summary.goodNews }}</span>
+              <span v-if="item.summary.goodNews" class="notif-history-note" :class="{ 'notif-history-note-good': !item.summary.goodNewsAtRisk }">{{ item.summary.goodNews }}</span>
             </li>
           </ul>
 

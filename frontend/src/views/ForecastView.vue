@@ -631,7 +631,6 @@ defineExpose({ loadForecast });
               <div class="scale-ends"><span>ดีมาก</span><span>มีผลกระทบ</span></div>
             </div>
             <p class="hero-advice">{{ currentAdvice }}</p>
-            <p class="hero-note">ค่ารายชั่วโมงล่าสุด ไม่ใช่ค่าเฉลี่ย 24 ชม. แบบ AQI ทางการ</p>
 
             <div v-if="currentWeather.temp_c != null" class="stat-tiles">
               <div class="stat-tile">
@@ -1034,7 +1033,6 @@ defineExpose({ loadForecast });
 .scale-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
 
 .hero-advice { margin: 0; font-size: 0.95rem; line-height: 1.55; color: var(--ink); }
-.hero-note { margin: -6px 0 0; font-size: 0.75rem; color: var(--muted); }
 
 .stat-tiles { display: flex; gap: 8px; padding-top: 4px; }
 .stat-tile {

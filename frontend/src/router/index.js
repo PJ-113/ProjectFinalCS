@@ -19,6 +19,12 @@ const router = createRouter({
       component: () => import('../views/HistoryView.vue'),
     },
     {
+      // หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News (CHANGELOG 326) ไม่ต้อง login
+      path: '/news',
+      name: 'news',
+      component: () => import('../views/NewsView.vue'),
+    },
+    {
       path: '/compare',
       name: 'compare',
       component: () => import('../views/CompareView.vue'),

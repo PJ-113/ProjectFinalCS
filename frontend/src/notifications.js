@@ -23,6 +23,8 @@ export const notificationState = reactive({
   // แนวโน้มฝุ่นจะดีขึ้น
   trendDirection: null,
   trendPeriod: null,
+  trendDay: null,
+  trendAtRisk: false,
   // สถานีเงียบนานผิดปกติ ตั้งค่าเฉพาะใน fetchHomeProvinceStatus() (ดูเหตุผลที่นั่น)
   dataStale: null,
   staleHours: null,
@@ -57,13 +59,22 @@ export function buildRiskAlert(alert, riskGroup) {
 // กระดิ่งตั้ง pending แล้วพาไปหน้าแรก DashboardMap เห็น pending ตอนข้อมูลจังหวัดนั้นโหลดเสร็จ ก็เลื่อนไปกราฟแล้วล้างค่า
 export const riskJump = reactive({ pending: false })
 
+// "พรุ่งนี้ " หน้าเวลาที่ข้ามเที่ยงคืน ต้องตรงกับ _day_th() ใน app.py
+function dayPrefix(tomorrow) {
+  return (tomorrow ? t('พรุ่งนี้') : t('วันนี้')) + ' '
+}
+
 function buildRiskAlertMain(alert, riskGroup) {
   const who = t(RISK_WHO[riskGroup] || RISK_WHO['ทั่วไป'])
+  // เวลาเริ่มบอก "วันนี้"/"พรุ่งนี้" เสมอ เวลาจบใส่ "พรุ่งนี้" เฉพาะเมื่อช่วงข้ามเที่ยงคืน
+  const startTmr = !!alert.start_tomorrow
+  const startLabel = dayPrefix(startTmr)
+  const untilLabel = alert.until_tomorrow && !startTmr ? dayPrefix(true) : ''
   if (alert.now) {
     const title = t('{who} ควรระวังฝุ่นตอนนี้', { who })
     let sub
     if (alert.through_window_end) sub = t('คาดว่าจะสูงแบบนี้ตลอด 24 ชม. ข้างหน้า')
-    else if (alert.until_display_time) sub = t('คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {time}', { time: clock(alert.until_display_time) })
+    else if (alert.until_display_time) sub = t('คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ {time}', { time: dayPrefix(alert.until_tomorrow) + clock(alert.until_display_time) })
     else sub = t('คาดว่าจะลดลงภายในชั่วโมงหน้า')
     return { title, sub }
   }
@@ -72,13 +83,13 @@ function buildRiskAlertMain(alert, riskGroup) {
   const hours = alert.until_horizon - alert.start_horizon + 1
   if (alert.through_window_end) {
     return {
-      title: t('{who} ควรระวังฝุ่นตั้งแต่ {time} เป็นต้นไป', { who, time: clock(alert.start_display_time) }),
+      title: t('{who} ควรระวังฝุ่นตั้งแต่ {time} เป็นต้นไป', { who, time: startLabel + clock(alert.start_display_time) }),
       sub: t('ฝุ่นจะสูงต่อเนื่องอย่างน้อย {h} ชั่วโมง', { h: hours }),
     }
   }
   const title = hours === 1
-    ? t('{who} ควรระวังฝุ่นช่วง {time}', { who, time: clock(alert.start_display_time) })
-    : t('{who} ควรระวังฝุ่นช่วง {start}–{end}', { who, start: alert.start_display_time, end: clock(alert.until_display_time) })
+    ? t('{who} ควรระวังฝุ่นช่วง {time}', { who, time: startLabel + clock(alert.start_display_time) })
+    : t('{who} ควรระวังฝุ่นช่วง {start}–{end}', { who, start: startLabel + alert.start_display_time, end: untilLabel + clock(alert.until_display_time) })
   return { title, sub: t('ฝุ่นจะสูงอยู่ประมาณ {h} ชั่วโมง', { h: hours }) }
 }
 
@@ -97,7 +108,8 @@ export function buildLevelTransitionMessage(transition) {
   const directionWord = transition.direction === 'worse' ? 'แย่ลง' : 'ดีขึ้น'
   const magnitude = transition.levels_moved >= 2 ? 'มาก' : 'เล็กน้อย'
   // แปลทั้งวลีหัว ("อากาศแย่ลงมาก" และอีก 3 แบบ) ไม่แปลทีละคำ เพราะไทยกับอังกฤษเรียงคำไม่เหมือนกัน
-  return t('{head} จาก "{from}" เป็น "{to}" ({pm} µg/m³)', {
+  // ไม่ใส่เครื่องหมายคำพูดรอบชื่อระดับ (ผู้ใช้ขอ CHANGELOG 322) ต้องตรงกับ _push_payload_for() ใน app.py
+  return t('{head} จาก {from} เป็น {to} ({pm} µg/m³)', {
     head: t(`อากาศ${directionWord}${magnitude}`),
     from: t(transition.from_level),
     to: t(transition.to_level),
@@ -119,8 +131,30 @@ export function buildImminentRiskMessage(item) {
 }
 
 // แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) เรียกเฉพาะตอน trend_direction === "down"
-export function buildImprovingTrendMessage(trendPeriod) {
-  return t('แนวโน้มช่วง{period}ฝุ่นจะลดลง', { period: t(trendPeriod) })
+// trendDay = {rel: 'today'|'tomorrow', date: 'YYYY-MM-DD'} จาก backend (trend_day_info ใน app.py)
+// ช่วงเวลาในพยากรณ์ 24 ชม. อาจเป็นของพรุ่งนี้ เดิมบอกแค่ "ช่วงบ่าย" อ่านตอนเย็นแล้วเข้าใจผิดว่าบ่ายวันนี้
+// (CHANGELOG 340) ข้อความต้องตรงกับ improving_trend_text_th ใน app.py (ใช้กับ push)
+export function formatTrendDay(trendDay) {
+  if (!trendDay?.date) return ''
+  const [, m, d] = trendDay.date.split('-').map(Number)
+  const months = isEn() ? EN_MONTHS_ABBR : THAI_MONTHS_ABBR
+  let word = trendDay.rel === 'today' ? t('วันนี้') : t('พรุ่งนี้')
+  if (isEn()) word = word.toLowerCase()
+  return isEn() ? `${word} (${months[m - 1]} ${d})` : `${word} (${d} ${months[m - 1]})`
+}
+
+// atRisk = ช่วงนั้นยังมีชั่วโมงที่เกินเกณฑ์ของกลุ่มเสี่ยง (trend_at_risk จาก backend, CHANGELOG 341)
+// ฝุ่นแค่ต่ำกว่าช่วงอื่นของวัน ไม่ได้ปลอดภัย ข้อความต้องบอก และการ์ดใช้สีกลางแทนสีเขียว
+export function buildImprovingTrendMessage(trendPeriod, trendDay = null, atRisk = false) {
+  const day = formatTrendDay(trendDay)
+  const period = t(trendPeriod)
+  if (atRisk) {
+    return day
+      ? t('แนวโน้มช่วง{period}{day} ฝุ่นจะลดลงเล็กน้อย แต่ยังสูงกว่าเกณฑ์', { period, day })
+      : t('แนวโน้มช่วง{period}ฝุ่นจะลดลงเล็กน้อย แต่ยังสูงกว่าเกณฑ์', { period })
+  }
+  if (!day) return t('แนวโน้มช่วง{period}ฝุ่นจะลดลง', { period })
+  return t('แนวโน้มช่วง{period}{day} ฝุ่นจะลดลง', { period, day })
 }
 
 // สถานีเงียบนานผิดปกติ
@@ -175,6 +209,8 @@ export async function fetchForecast() {
     notificationState.minRiskHorizonDisplayTime = data.min_risk_horizon_display_time ?? null
     notificationState.trendDirection = data.trend_direction ?? null
     notificationState.trendPeriod = data.trend_period ?? null
+    notificationState.trendDay = data.trend_day ?? null
+    notificationState.trendAtRisk = data.trend_at_risk ?? false
     notificationState.status = 'ready'
     return data
   })()
@@ -228,6 +264,8 @@ export async function fetchHomeProvinceStatus(province) {
     notificationState.minRiskHorizonDisplayTime = data.min_risk_horizon_display_time ?? null
     notificationState.trendDirection = data.trend_direction ?? null
     notificationState.trendPeriod = data.trend_period ?? null
+    notificationState.trendDay = data.trend_day ?? null
+    notificationState.trendAtRisk = data.trend_at_risk ?? false
     // สถานีเงียบนานผิดปกติ ตั้งค่าที่นี่ที่เดียว ไม่ใช่ใน fetchForecast() เพราะ /api/forecast ไม่ได้ส่งค่านี้มา
     // (หน้าแรกใช้ data_quality.target_stale ของตัวเองใน DashboardMap.vue)
     notificationState.dataStale = data.data_stale ?? null
@@ -343,7 +381,7 @@ export function summarizeHistoryItem(item) {
   } else if (item.transition) {
     headline = buildLevelTransitionMessage(item.transition)
   } else if (item.trend_direction === 'down') {
-    headline = buildImprovingTrendMessage(item.trend_period)
+    headline = buildImprovingTrendMessage(item.trend_period, item.trend_day, item.trend_at_risk)
   } else {
     headline = `PM2.5 ${item.latest_pm25} µg/m³ ` // กันไว้เฉยๆ ปกติไม่ควรมาถึงตรงนี้ เพราะ backend กรองมาแล้ว
   }
@@ -352,9 +390,10 @@ export function summarizeHistoryItem(item) {
   // ถ้า headline ไม่ได้ใช้ข้อความนี้ไปแล้ว ให้แสดงเป็น field เสริม ไม่ทับและไม่ซ้ำ headline
   const transitionNote = item.transition && headline !== buildLevelTransitionMessage(item.transition)
     ? buildLevelTransitionMessage(item.transition) : null
-  const goodNews = item.trend_direction === 'down' && headline !== buildImprovingTrendMessage(item.trend_period)
-    ? buildImprovingTrendMessage(item.trend_period) : null
-  return { headline, ranges, note, transitionNote, goodNews }
+  const trendMsg = buildImprovingTrendMessage(item.trend_period, item.trend_day, item.trend_at_risk)
+  const goodNews = item.trend_direction === 'down' && headline !== trendMsg ? trendMsg : null
+  // goodNewsAtRisk: แสดงด้วยสีกลาง ไม่ใช่สีเขียว
+  return { headline, ranges, note, transitionNote, goodNews, goodNewsAtRisk: !!item.trend_at_risk }
 }
 
 // true = ใช้ข้อมูลตัวอย่างแทนประวัติจริงจาก /api/notifications
