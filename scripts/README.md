@@ -1,173 +1,184 @@
 # scripts/
 
-สคริปต์รันเดี่ยว (`python scripts/<หมวด>/<ไฟล์>.py` จาก root ของโปรเจกต์) — ไม่มี shared library
-ทุกไฟล์หา root ด้วย `_ROOT = dirname(dirname(dirname(__file__)))` และสคริปต์ที่ใช้โค้ดของอีกไฟล์จะโหลดผ่าน `importlib` ด้วย path
-(เช่น `os.path.join(_ROOT, "scripts", "training", "train_models.py")`) — ย้าย/เปลี่ยนชื่อไฟล์ต้องแก้ผู้เรียกด้วย
+สคริปต์รันเดี่ยว รันจาก root ของโปรเจกต์ด้วย `python scripts/<หมวด>/<ไฟล์>.py` ไม่มี shared library
+ทุกไฟล์หา root ด้วย `_ROOT = dirname(dirname(dirname(__file__)))` สคริปต์ที่ใช้โค้ดของไฟล์อื่นจะโหลดผ่าน `importlib` ด้วย path
+(เช่น `os.path.join(_ROOT, "scripts", "training", "train_models.py")`) ย้ายหรือเปลี่ยนชื่อไฟล์จึงต้องแก้ผู้เรียกด้วย
+สคริปต์ส่วนใหญ่ใช้ชุดข้อมูลตาม `DATA_PATH` ใน `training/train_models.py` รันใหม่จึงได้ผลบนข้อมูลชุดปัจจุบัน
 
 | โฟลเดอร์ | ใช้ทำอะไร |
 |---|---|
-| `data/` | ดึงข้อมูลดิบ (OpenAQ, Open-Meteo, FIRMS, OSM) และสร้าง training dataset + ทะเบียนจังหวัด |
-| `training/` | เทรน/จูนโมเดลที่ใช้จริง และ export ค่าที่ `app.py` โหลด |
-| `evaluation/` | วัดผลโมเดล: backtest, zero-shot, เทียบ persistence, alert capability, SHAP, ตัวเลขสำหรับเล่ม |
-| `experiments/` | งานวิจัยตัดสินใจออกแบบ: เลือก feature (`feature_*`), ablation, conformal, imputation, weather fallback, ยืนยันบน test split (`confirm_*`) |
-| `diagnostics/` | ตรวจข้อมูลสด/สถานี/API และ train-serve parity |
-| `tools/` | เครื่องมือ dev/ops: cert มือถือ, ตั้ง admin, จำลอง Web Push |
-| `legacy/` | ระบบเก่า (ขอนแก่นสถานีเดียว, Air4Thai, Prophet, โมเดล v1/v2) — ไม่ได้ใช้แล้ว เก็บไว้เป็นประวัติ ชื่อไฟล์คงเดิม |
+| `data/` | ดึงข้อมูลดิบ (OpenAQ, Open-Meteo, FIRMS, OSM) สร้างชุดข้อมูลเทรนและทะเบียนจังหวัด |
+| `training/` | เทรนและจูนโมเดลที่ใช้จริง และ export ไฟล์ที่ `app.py` โหลด |
+| `evaluation/` | วัดผลโมเดล: backtest, zero-shot, เทียบ persistence, ความสามารถในการเตือน, SHAP |
+| `experiments/` | การทดลองที่ใช้ตัดสินใจออกแบบ: เลือก feature, conformal, การเติมค่า, ค่าอากาศสำรอง |
+| `diagnostics/` | ตรวจข้อมูลสด สถานี และ API, train-serve parity, ทิศทางปัจจัยในสรุปรายวัน, สรุป log |
+| `tools/` | เครื่องมือ dev: cert สำหรับทดสอบบนมือถือ, ตั้ง admin, จำลอง Web Push |
+| `legacy/` | ระบบเก่า (ขอนแก่นสถานีเดียว, Air4Thai, Prophet, โมเดล v1/v2) ไม่ได้ใช้แล้ว เก็บไว้เป็นประวัติ |
 
-เทสอยู่ที่ `tests/manual/`: สคริปต์รันตรง (`python tests/manual/<ไฟล์>.py`) ที่แตะ DB/เครือข่ายจริง
+เทสอยู่ที่ `tests/manual/` เป็นสคริปต์รันตรง (`python tests/manual/<ไฟล์>.py`) ที่แตะ DB และเครือข่ายจริง
 
-## ชื่อเก่า → ที่อยู่ใหม่ (จัดระเบียบ 2026-11-25)
+เครื่องหมาย † ในตารางด้านล่าง = สคริปต์ผูกกับข้อมูลหรือโมเดลรุ่นก่อน v3 (ก่อนแก้ป้ายเวลา OpenAQ วันที่ 2026-09-19)
+ผลที่ได้ใช้เป็นประวัติเท่านั้น
 
-เอกสารเก่าบางส่วนอ้างชื่อเก่าในคอลัมน์ซ้าย
+## data/
 
-| ชื่อเดิม (`scripts/`) | ที่อยู่ใหม่ |
+| สคริปต์ | ใช้ทำอะไร |
 |---|---|
-| `ablation_feature_groups_clean.py` | `scripts/experiments/ablation_feature_groups.py` |
-| `ablation_individual_features_clean.py` | `scripts/experiments/ablation_individual_features.py` |
-| `analyze_alert_capability_per_province.py` | `scripts/evaluation/alert_capability_per_province.py` |
-| `analyze_amenity_density_vs_pm25_pattern_clean.py` | `scripts/experiments/amenity_density_vs_pm25.py` |
-| `analyze_burning_season_backtest_clean.py` | `scripts/evaluation/backtest_burning_season.py` |
-| `analyze_dynamic_routing_live_behavior.py` | `scripts/evaluation/dynamic_routing_live_behavior.py` |
-| `analyze_elevation_vs_pm25_pattern_clean.py` | `scripts/experiments/elevation_vs_pm25.py` |
-| `analyze_humidity_raw_correlation_clean.py` | `scripts/experiments/humidity_correlation.py` |
-| `analyze_live_vs_backtest_by_horizon.py` | `scripts/legacy/analyze_live_vs_backtest_by_horizon.py` |
-| `analyze_rain_vs_error.py` | `scripts/experiments/rain_vs_error.py` |
-| `analyze_real_gap_distribution.py` | `scripts/experiments/gap_distribution.py` |
-| `analyze_shock_events.py` | `scripts/legacy/analyze_shock_events.py` |
-| `analyze_spatial_correlation_clean.py` | `scripts/experiments/spatial_correlation.py` |
-| `analyze_timestamp_shift_leakage.py` | `scripts/experiments/timestamp_shift_leakage.py` |
-| `analyze_zeroshot_lopo_confounders_clean.py` | `scripts/evaluation/zeroshot_lopo_confounders.py` |
-| `annotate_registry_timestamp_offset.py` | `scripts/data/annotate_registry_timestamp_offset.py` |
-| `archive_air4thai.py` | `scripts/legacy/archive_air4thai.py` |
-| `augment_raw_dataset_with_spatial_lag_k1.py` | `scripts/data/add_neighbor_feature.py` |
-| `backfill_xgboost_v2.py` | `scripts/legacy/backfill_xgboost_v2.py` |
-| `backtest_dayahead_dust_episodes.py` | `scripts/evaluation/backtest_dayahead_dust_episodes.py` |
-| `backtest_dynamic_routing_offline.py` | `scripts/evaluation/backtest_dynamic_routing.py` |
-| `backtest_recent_multiprovince.py` | `scripts/evaluation/backtest_recent.py` |
-| `build_raw_dataset.py` | `scripts/legacy/build_raw_dataset.py` |
-| `build_raw_dataset_multiprovince.py` | `scripts/data/build_dataset.py` |
-| `check_air4thai_missing_rate.py` | `scripts/legacy/check_air4thai_missing_rate.py` |
-| `check_fallback_interval_coverage.py` | `scripts/evaluation/fallback_interval_coverage.py` |
-| `check_firms_nrt_vs_sp.py` | `scripts/diagnostics/firms_nrt_vs_sp.py` |
-| `check_live_data_availability.py` | `scripts/diagnostics/live_data_availability.py` |
-| `check_live_feature_parity.py` | `scripts/diagnostics/live_feature_parity.py` |
-| `check_loei_station_status.py` | `scripts/diagnostics/loei_station_status.py` |
-| `check_model_sensitivity_live_degradation.py` | `scripts/evaluation/live_degradation_sensitivity.py` |
-| `check_neighbor_staleness_sensitivity_clean.py` | `scripts/evaluation/neighbor_staleness_sensitivity.py` |
-| `check_openaq_missing_rate_5y.py` | `scripts/legacy/check_openaq_missing_rate_5y.py` |
-| `check_openaq_timestamp_shift.py` | `scripts/diagnostics/openaq_timestamp_shift.py` |
-| `check_quantile_heads_equal_width.py` | `scripts/experiments/quantile_heads_equal_width.py` |
-| `check_rolling_r2_stability.py` | `scripts/evaluation/rolling_r2_stability.py` |
-| `compare_model_vs_persistence_test.py` | `scripts/evaluation/compare_model_vs_persistence.py` |
-| `compare_raw_vs_interpolated.py` | `scripts/legacy/compare_raw_vs_interpolated.py` |
-| `compare_zeroshot_neighbor_pm25.py` | `scripts/evaluation/compare_zeroshot_neighbor_pm25.py` |
-| `compare_zeroshot_neighbor_predicted_vs_actual.py` | `scripts/evaluation/compare_zeroshot_neighbor_predicted.py` |
-| `compute_accuracy_mape_clean.py` | `scripts/evaluation/accuracy_mape.py` |
-| `compute_alert_capability_hourly.py` | `scripts/evaluation/alert_capability_hourly.py` |
-| `compute_dynamic_routing_table14_row.py` | `scripts/evaluation/dynamic_routing_table14.py` |
-| `compute_fire_hotspot_feature.py` | `scripts/data/add_fire_hotspot_feature.py` |
-| `compute_neighbor_trend_feature.py` | `scripts/data/add_neighbor_trend_feature.py` |
-| `confirm_fire_upwind_on_test.py` | `scripts/experiments/confirm_fire_upwind_on_test.py` |
-| `confirm_improvements_on_test.py` | `scripts/experiments/confirm_improvements_on_test.py` |
-| `confirm_v3_on_test.py` | `scripts/experiments/confirm_v3_on_test.py` |
-| `debug_prediction_log.py` | `scripts/legacy/debug_prediction_log.py` |
-| `diagnose_amenity_density.py` | `scripts/diagnostics/amenity_density_quality.py` |
-| `diagnose_boundary_layer_height.py` | `scripts/diagnostics/boundary_layer_height_availability.py` |
-| `diagnose_building_count_anomaly.py` | `scripts/diagnostics/building_count_anomaly.py` |
-| `diagnose_firms_hotspot_access.py` | `scripts/diagnostics/firms_api_access.py` |
-| `diagnose_mahasarakham_sensor_quality.py` | `scripts/diagnostics/mahasarakham_sensor_quality.py` |
-| `dryrun_deploy_latest_model.py` | `scripts/legacy/dryrun_deploy_latest_model.py` |
-| `eval_ensemble_vs_routing_clean.py` | `scripts/evaluation/ensemble_vs_routing.py` |
-| `eval_haze_season_backtest.py` | `scripts/legacy/eval_haze_season_backtest.py` |
-| `eval_high_pollution.py` | `scripts/legacy/eval_high_pollution.py` |
-| `eval_xgb_bias_high_by_horizon.py` | `scripts/legacy/eval_xgb_bias_high_by_horizon.py` |
-| `eval_xgb_posthoc_correction.py` | `scripts/legacy/eval_xgb_posthoc_correction.py` |
-| `eval_zeroshot_lopo_spatial_distance.py` | `scripts/evaluation/zeroshot_lopo.py` |
-| `eval_zeroshot_multiprovince.py` | `scripts/evaluation/zeroshot_transfer.py` |
-| `eval_zeroshot_real_provinces_clean.py` | `scripts/evaluation/zeroshot_real_provinces.py` |
-| `eval_zeroshot_spatial_distance.py` | `scripts/evaluation/zeroshot_spatial_distance.py` |
-| `evaluate_2024_2026_retrain_window.py` | `scripts/experiments/retrain_window_2024_2026.py` |
-| `evaluate_live_v2_vs_persistence.py` | `scripts/evaluation/live_vs_persistence.py` |
-| `experiment_diurnal_nb_trend_cv.py` | `scripts/experiments/diurnal_nb_trend_cv.py` |
-| `experiment_diurnal_nb_trend_hypothesis.py` | `scripts/experiments/diurnal_nb_trend_hypothesis.py` |
-| `experiment_imputation_accuracy.py` | `scripts/experiments/imputation_accuracy.py` |
-| `experiment_imputation_downstream.py` | `scripts/experiments/imputation_downstream.py` |
-| `experiment_imputation_interval_recalibration.py` | `scripts/experiments/imputation_interval_recalibration.py` |
-| `experiment_weather_fallback.py` | `scripts/experiments/weather_fallback.py` |
-| `experiment_weather_horizon_oracle.py` | `scripts/experiments/weather_horizon_oracle.py` |
-| `experiment_weather_train_serve_skew.py` | `scripts/experiments/weather_train_serve_skew.py` |
-| `export_imputation_h_lite.py` | `scripts/training/export_imputation_h_lite.py` |
-| `export_weather_climatology.py` | `scripts/data/export_weather_climatology.py` |
-| `fetch_extra_weather_isaan.py` | `scripts/data/fetch_extra_weather.py` |
-| `fetch_firms_hotspots_isaan.py` | `scripts/data/fetch_firms_hotspots.py` |
-| `fetch_firms_hotspots_wide.py` | `scripts/data/fetch_firms_hotspots_wide.py` |
-| `fetch_province_amenity_density.py` | `scripts/data/fetch_amenity_density.py` |
-| `fetch_province_building_density.py` | `scripts/data/fetch_building_density.py` |
-| `fetch_province_elevation.py` | `scripts/data/fetch_elevation.py` |
-| `fetch_raw_pm25_isaan.py` | `scripts/data/fetch_raw_pm25.py` |
-| `fit_air4thai_openaq_calibration.py` | `scripts/legacy/fit_air4thai_openaq_calibration.py` |
-| `generate_dev_cert.py` | `scripts/tools/generate_dev_cert.py` |
-| `investigate_time_cyclical_drop.py` | `scripts/experiments/time_cyclical_drop.py` |
-| `measure_gemini_latency.py` | `scripts/diagnostics/gemini_latency.py` |
-| `measure_target_data_latency.py` | `scripts/diagnostics/target_data_latency.py` |
-| `plot_bias_comparison.py` | `scripts/legacy/plot_bias_comparison.py` |
-| `plot_mae_comparison.py` | `scripts/legacy/plot_mae_comparison.py` |
-| `plot_r2_3models.py` | `scripts/legacy/plot_r2_3models.py` |
-| `promote_admin.py` | `scripts/tools/promote_admin.py` |
-| `province_registry.py` | `scripts/data/build_province_registry.py` |
-| `rebuild_dataset_clean.py` | `scripts/data/rebuild_dataset_pipeline.py` |
-| `recalibrate_conformal_by_volatility_k1.py` | `scripts/experiments/conformal_by_volatility.py` |
-| `recalibrate_conformal_configs_clean.py` | `scripts/experiments/conformal_mondrian_configs.py` |
-| `recalibrate_conformal_per_province_global_severity_k1.py` | `scripts/experiments/conformal_province_global_severity.py` |
-| `recalibrate_conformal_per_province_severity_k1.py` | `scripts/experiments/conformal_province_severity.py` |
-| `recalibrate_conformal_per_severity.py` | `scripts/experiments/conformal_by_severity.py` |
-| `recompute_r2_3models.py` | `scripts/legacy/recompute_r2_3models.py` |
-| `retrain_weighted_v2.py` | `scripts/legacy/retrain_weighted_v2.py` |
-| `retrain_xgb_weighted.py` | `scripts/legacy/retrain_xgb_weighted.py` |
-| `run_mobile_test.ps1` | `scripts/tools/run_mobile_test.ps1` |
-| `shap_analysis_clean.py` | `scripts/evaluation/shap_analysis.py` |
-| `shap_divergence_by_horizon.py` | `scripts/evaluation/shap_divergence_by_horizon.py` |
-| `simulate_push_notification.py` | `scripts/tools/simulate_push_notification.py` |
-| `summarize_target_latency.py` | `scripts/diagnostics/summarize_target_latency.py` |
-| `test_auth_routes.py` | `tests/manual/test_auth_routes.py` |
-| `test_best_time_window.py` | `tests/manual/test_best_time_window.py` |
-| `test_daily_nlg.py` | `tests/manual/test_daily_nlg.py` |
-| `test_daily_summary_structure.py` | `tests/manual/test_daily_summary_structure.py` |
-| `test_dynamic_routing.py` | `tests/manual/test_dynamic_routing.py` |
-| `test_effective_threshold_by_model.py` | `scripts/legacy/test_effective_threshold_by_model.py` |
-| `test_evaluate_live_v2_vs_persistence.py` | `tests/manual/test_evaluate_live_v2_vs_persistence.py` |
-| `test_imputation_methods.py` | `tests/manual/test_imputation_methods.py` |
-| `test_input_fallback.py` | `tests/manual/test_input_fallback.py` |
-| `test_live_features_v2.py` | `tests/manual/test_live_features_v2.py` |
-| `test_live_imputation.py` | `tests/manual/test_live_imputation.py` |
-| `test_nlg_safety_check.py` | `tests/manual/test_nlg_safety_check.py` |
-| `test_notification_history.py` | `tests/manual/test_notification_history.py` |
-| `test_outlier_filter.py` | `tests/manual/test_outlier_filter.py` |
-| `test_protective_advice.py` | `tests/manual/test_protective_advice.py` |
-| `test_risk_alert.py` | `tests/manual/test_risk_alert.py` |
-| `test_risk_group_e2e.py` | `tests/manual/test_risk_group_e2e.py` |
-| `test_risk_score.py` | `tests/manual/test_risk_score.py` |
-| `test_web_push.py` | `tests/manual/test_web_push.py` |
-| `train_baseline_lgb_v2.py` | `scripts/legacy/train_baseline_lgb_v2.py` |
-| `train_multiprovince_models.py` | `scripts/training/train_models.py` |
-| `train_multiprovince_models_all20.py` | `scripts/experiments/train_models_all20.py` |
-| `train_xgb_prophet_v2.py` | `scripts/legacy/train_xgb_prophet_v2.py` |
-| `tune_fire_hotspot_hyperparams.py` | `scripts/experiments/feature_fire_hotspot_window.py` |
-| `tune_model_hyperparams_pooled.py` | `scripts/training/tune_hyperparams.py` |
-| `tune_quantile_heads_pooled.py` | `scripts/training/tune_quantile_heads.py` |
-| `tune_sample_weight_pooled.py` | `scripts/training/tune_sample_weight.py` |
-| `tune_spatial_lag_k.py` | `scripts/experiments/feature_spatial_lag_k.py` |
-| `validate_amenity_density_feature.py` | `scripts/experiments/feature_amenity_density.py` |
-| `validate_drop_neighbor_avg_cv.py` | `scripts/experiments/feature_drop_neighbor_avg_cv.py` |
-| `validate_drop_time_cyclical.py` | `scripts/experiments/feature_drop_time_cyclical.py` |
-| `validate_elevation_feature.py` | `scripts/experiments/feature_elevation.py` |
-| `validate_feature_refinements.py` | `scripts/experiments/feature_candidates.py` |
-| `validate_features_clean.py` | `scripts/experiments/feature_set_clean_data.py` |
-| `validate_features_timeblocked_cv.py` | `scripts/experiments/feature_set_timeblocked_cv.py` |
-| `validate_fire_hotspot_feature.py` | `scripts/experiments/feature_fire_hotspot.py` |
-| `validate_fire_wide_features_cv.py` | `scripts/experiments/feature_fire_wide_cv.py` |
-| `validate_neighbor_trend_variants.py` | `scripts/experiments/feature_neighbor_trend_variants.py` |
-| `validate_spatial_lag_feature.py` | `scripts/experiments/feature_spatial_lag.py` |
-| `verify_app_feature_parity.py` | `scripts/diagnostics/app_feature_parity.py` |
-| `verify_clean_dataset_alignment.py` | `scripts/diagnostics/dataset_alignment.py` |
-| `verify_forecast_all_provinces.py` | `scripts/diagnostics/forecast_all_provinces.py` |
+| `build_province_registry.py` | สร้าง `data/province_station_registry.json` 20 จังหวัด จาก OpenAQ `/v3/locations` (เลือก sensor และสถานีให้เอง) |
+| `annotate_registry_timestamp_offset.py` | วัดว่าป้ายเวลา `/measurements` ของแต่ละสถานีเลื่อนกี่ชั่วโมงเทียบกับ `/hours` แล้วเขียนลงทะเบียน (สำรองไฟล์เดิมก่อน) |
+| `rebuild_dataset_pipeline.py` | สร้างชุดข้อมูลเทรนทั้งสาย: เรียก 4 สคริปต์ด้านล่างต่อกัน แล้วเขียน manifest |
+| `build_dataset.py` | ขั้น 1: ดึง PM2.5 (OpenAQ) และสภาพอากาศ (Open-Meteo) จัดการช่องว่าง สร้าง lag/rolling/target |
+| `add_neighbor_feature.py` | ขั้น 2: `pm25_neighbor_avg` จากจังหวัดที่ใกล้สุด (k=1) |
+| `add_fire_hotspot_feature.py` | ขั้น 3: `fire_hotspot_count_100km_24h` จำนวนจุดความร้อนในรัศมี 100 กม. ย้อนหลัง 24 ชม. |
+| `add_neighbor_trend_feature.py` | ขั้น 4: `nb_trend_12h` แนวโน้ม 12 ชม. ของจังหวัดเพื่อนบ้าน |
+| `fetch_firms_hotspots.py` | ดึงจุดความร้อน FIRMS ย้อนหลังทั้งช่วงเทรน (archive SP ถ้าไม่มีใช้ NRT) |
+| `fetch_firms_hotspots_wide.py` | ดึงจุดความร้อนกรอบกว้างรวมประเทศเพื่อนบ้าน ใช้ทดลอง feature ไฟข้ามพรมแดน |
+| `fetch_raw_pm25.py` | ดึง PM2.5 ดิบที่ยังไม่เติมช่องว่าง ใช้รู้ว่าชั่วโมงไหนวัดได้จริง (ใช้ในการทดลองเติมค่า) |
+| `fetch_extra_weather.py` | ดึงตัวแปรอากาศเพิ่ม (ความสูงชั้นผสม, รังสีดวงอาทิตย์, เมฆ) สำหรับทดลอง feature |
+| `fetch_elevation.py` | ดึงความสูงจากระดับน้ำทะเลของแต่ละจังหวัดลงทะเบียน |
+| `fetch_amenity_density.py` | ดึงจำนวนร้านค้าและสถานที่ (OSM) รอบสถานี เป็นตัวแทนความหนาแน่นเมือง |
+| `fetch_building_density.py` | ดึงจำนวนอาคาร (OSM) รอบสถานี |
+| `export_weather_climatology.py` | สร้างตารางค่าอากาศเฉลี่ย (จังหวัด × เดือน × ชั่วโมง) ที่ `app.py` ใช้เมื่อดึง Open-Meteo ไม่ได้ |
+
+## training/
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `train_models.py` | **สคริปต์เทรนหลัก**: LightGBM + XGBoost pooled v3 ครบ 24 horizon × 3 quantile พร้อมตาราง conformal เป็นที่กำหนด `FEATURE_COLS`, `DATA_PATH` และการแบ่งข้อมูลที่สคริปต์อื่นใช้ |
+| `tune_hyperparams.py` | จูน hyperparameter (random search บน calib split) ค่าที่ได้ใส่ไว้ใน `train_models.py` |
+| `tune_quantile_heads.py` | ทดลองปรับหัว P05/P95 (sample weight, hyperparameter แยก) |
+| `tune_sample_weight.py` | ทดลองให้น้ำหนักแถวฝุ่นสูงมากขึ้น |
+| `export_imputation_h_lite.py` | export ค่าสัมประสิทธิ์การเติมค่าสถานีที่เงียบ (H-lite) เป็น JSON ที่ `app.py` โหลด และตรวจว่าตรงกับสูตรในการทดลอง |
+
+## evaluation/
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `compare_model_vs_persistence.py` | เทียบโมเดลกับ persistence บน test set แยกตาม horizon, ฤดู, ระดับฝุ่น |
+| `accuracy_mape.py` | Accuracy = 100% − MAPE บน test set |
+| `backtest_burning_season.py` | MAE และ coverage ช่วงฤดูฝุ่น (ก.พ.–เม.ย.) เทียบช่วงปกติ |
+| `backtest_dayahead_dust_episodes.py` | จำลองพยากรณ์ทั้งวันล่วงหน้าตอน 00:00 น. ในช่วงฝุ่นสูง ปี 2026 |
+| `backtest_recent.py` † | backtest กับข้อมูลจริงหลังช่วงเทรน (ผูกกับโมเดลรุ่นแรก `_20260913`) |
+| `alert_capability_hourly.py` | ความสามารถในการเตือนภายใน 24 ชม.: ใช้ค่าพยากรณ์ เทียบกับใช้ขอบบน P95 และ persistence |
+| `alert_capability_per_province.py` | recall/precision/F1 ของการเตือนรายวัน แยกรายจังหวัด ที่เกณฑ์ 37.5 และ 50 |
+| `backtest_dynamic_routing.py` | จำลอง Dynamic Routing (`select_model()` ตัวจริง) ทีละชั่วโมงบน test set |
+| `dynamic_routing_table14.py` | MAE/RMSE/R² ของ Dynamic Routing เฉลี่ย 24 horizon เทียบ LightGBM, XGBoost, persistence |
+| `ensemble_vs_routing.py` | เทียบ Dynamic Routing กับการเฉลี่ยสองโมเดล (ensemble) |
+| `rolling_r2_stability.py` | ตรวจว่า rolling R² ที่ใช้เลือกโมเดลผันผวนแค่ไหนเมื่อมีคู่ข้อมูลน้อย (ข้อมูลจริงจาก `prediction_log`) |
+| `dynamic_routing_live_behavior.py` | สัดส่วนที่ระบบจริงเลือก LightGBM / XGBoost / naive_fallback |
+| `live_vs_persistence.py` | เทียบโมเดลกับ persistence บนข้อมูลจริงที่บันทึกใน DB |
+| `neighbor_staleness_sensitivity.py` | ข้อมูลเพื่อนบ้านเก่าได้นานแค่ไหนโมเดลยังดีกว่า persistence (ใช้ตรวจเกณฑ์ `NEIGHBOR_FRESH_HOURS` ใน `app.py`) |
+| `live_degradation_sensitivity.py` † | ผลของ feature เพื่อนบ้านที่เก่าหรือหายต่อ MAE (ผูกกับโมเดล v2) |
+| `fallback_interval_coverage.py` | ช่วง 90% ยังครอบคลุมไหมเมื่อ feature เพื่อนบ้านมาจากนโยบายสำรอง |
+| `zeroshot_real_provinces.py` | ผลของโมเดลกับ 3 จังหวัด zero-shot (นครพนม, ร้อยเอ็ด, มหาสารคาม) |
+| `zeroshot_lopo.py` | leave-one-province-out ทั้ง 17 จังหวัด: ระยะห่างจากจังหวัดที่เทรนสัมพันธ์กับ MAE ไหม |
+| `zeroshot_lopo_confounders.py` | ปัจจัยอื่นที่อาจอธิบาย MAE ของ LOPO (ความสูง, ข้อมูลหาย, ระดับฝุ่น ฯลฯ) |
+| `zeroshot_spatial_distance.py` | MAE ของจังหวัด zero-shot เทียบระยะทางไปจังหวัดที่เทรน (3 จุด เชิงคุณภาพ) |
+| `zeroshot_transfer.py` † | เทียบการเทรนแบบรวมกับไม่รวมจังหวัดทดสอบ (ใช้ชุดข้อมูล `_20260913`) |
+| `compare_zeroshot_neighbor_pm25.py` | ค่าจริงของจังหวัด zero-shot สัมพันธ์กับเพื่อนบ้านที่เทรนแค่ไหน |
+| `compare_zeroshot_neighbor_predicted.py` | ค่าพยากรณ์ของจังหวัด zero-shot เทียบค่าจริงของตัวเองและของเพื่อนบ้าน |
+| `shap_analysis.py` | SHAP ของโมเดล v3 รันเป็นสคริปต์ได้ผลรวมบน test set และ `app.py` import ไปใช้ทำสรุปรายวัน |
+| `shap_divergence_by_horizon.py` † | หา horizon ที่ SHAP ของ LightGBM กับ XGBoost ต่างกันมากสุด (ผูกกับโมเดลขอนแก่นรุ่นเก่า) |
+
+## experiments/
+
+**เลือก feature**
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `feature_set_timeblocked_cv.py` | CV แบบบล็อกเวลาครอบคลุมฤดูฝุ่น ใช้ตัดสินชุด feature ของ v3 |
+| `feature_set_clean_data.py` | ทดสอบ feature เพื่อนบ้าน, จุดความร้อน, ช่วงเวลา บนข้อมูลที่แก้ป้ายเวลาแล้ว |
+| `feature_drop_time_cyclical.py` | ตัด feature ช่วงเวลาของวัน/เดือน/วันในสัปดาห์ ออกได้ไหม |
+| `time_cyclical_drop.py` | หาสาเหตุว่าทำไมตัด feature ช่วงเวลาแล้ว MAE ดีขึ้น |
+| `feature_drop_neighbor_avg_cv.py` | ตัด `pm25_neighbor_avg` ออกได้ไหม (เกณฑ์ไม่แย่ลง) |
+| `feature_spatial_lag.py` † | ทดสอบ feature ค่าเฉลี่ยเพื่อนบ้านครั้งแรก |
+| `feature_spatial_lag_k.py` | ใช้เพื่อนบ้านกี่จังหวัด (k) |
+| `feature_fire_hotspot.py` | ทดสอบ feature จุดความร้อน |
+| `feature_fire_hotspot_window.py` † | เลือกรัศมีและหน้าต่างเวลาของจุดความร้อน |
+| `feature_fire_wide_cv.py` | ทดสอบจุดความร้อนกรอบกว้างและทิศต้นลม |
+| `feature_candidates.py` | ทดสอบ feature ใหม่ทีละตัว (FIRMS แบบอื่น, ฝนสะสม ฯลฯ) บน calib split |
+| `feature_neighbor_trend_variants.py` | หน้าต่างแนวโน้มเพื่อนบ้าน 1/3/6/12 ชม. |
+| `diurnal_nb_trend_hypothesis.py` | แนวโน้มเพื่อนบ้านกลางคืนกับกลางวันสัมพันธ์กับฝุ่นตอนเช้าต่างกันไหม |
+| `diurnal_nb_trend_cv.py` | แยกแนวโน้มเพื่อนบ้านเป็น 2 feature ช่วยพยากรณ์ตอนเช้าไหม |
+| `feature_elevation.py` | ทดสอบความสูงจากระดับน้ำทะเลเป็น feature |
+| `feature_amenity_density.py` | ทดสอบความหนาแน่นเมืองเป็น feature |
+| `ablation_feature_groups.py` | ตัด feature ทีละกลุ่ม |
+| `ablation_individual_features.py` | ตัด feature ทีละตัว |
+| `timestamp_shift_leakage.py` | วัดว่าป้ายเวลาที่เลื่อน 23 ชม. ทำให้ feature เพื่อนบ้านรั่วข้อมูลอนาคตแค่ไหน |
+| `confirm_v3_on_test.py` | ยืนยันชุด feature และ hyperparameter ของ v3 บน test split (ครั้งเดียว) |
+| `confirm_improvements_on_test.py` † | ยืนยันการจูนบน test split (ชุดข้อมูลก่อนแก้ป้ายเวลา) |
+| `confirm_fire_upwind_on_test.py` | ยืนยัน feature ไฟทิศต้นลมบน test split |
+| `train_models_all20.py` | เทรนรวม 20 จังหวัด เทียบกับโมเดลจริงที่เทรน 17 จังหวัด |
+
+**ลักษณะข้อมูล**
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `spatial_correlation.py` | ความสัมพันธ์ของ PM2.5 ระหว่างจังหวัดเทียบกับระยะทาง |
+| `humidity_correlation.py` | ความชื้นกับ PM2.5 แยกหน้าหนาว |
+| `elevation_vs_pm25.py` | ความสูงจากระดับน้ำทะเลกับความผันผวนของ PM2.5 |
+| `amenity_density_vs_pm25.py` | ความหนาแน่นเมืองกับรูปแบบ PM2.5 |
+| `gap_distribution.py` | ความยาวช่องว่างของข้อมูล PM2.5 จริง |
+| `retrain_window_2024_2026.py` | ช่วงข้อมูล 2024–2026 มีข้อมูลฤดูฝุ่นพอไหม |
+| `rain_vs_error.py` | ฝนตกสัมพันธ์กับความคลาดเคลื่อนของโมเดลไหม |
+
+**ช่วงความเชื่อมั่น (conformal)**
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `conformal_mondrian_configs.py` | แบ่งกลุ่มตามค่าพยากรณ์แล้วคำนวณ q_hat แยกกลุ่ม หลายแบบ เทียบ q_hat ค่าเดียว |
+| `conformal_by_severity.py` | แบ่ง 2 กลุ่ม (ฝุ่นสูง 10% บน กับที่เหลือ) |
+| `conformal_by_volatility.py` | แบ่งกลุ่มตามความผันผวนของจังหวัด |
+| `conformal_province_severity.py` | แบ่งตาม (จังหวัด, ระดับฝุ่นเทียบจังหวัดตัวเอง) |
+| `conformal_province_global_severity.py` | แบ่งตาม (จังหวัด, ระดับฝุ่นเกณฑ์เดียวกันทุกจังหวัด) |
+| `quantile_heads_equal_width.py` | เทียบหัว quantile แบบต่างๆ ที่ความกว้างช่วงเท่ากัน |
+
+**การเติมค่าเมื่อสถานีเงียบ**
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `imputation_accuracy.py` | เทียบวิธีเติมค่า PM2.5 ที่หายกับค่าจริง (ที่มาของวิธี H-lite) |
+| `imputation_downstream.py` | เติมค่าแล้วพยากรณ์ต่อ ดีกว่า persistence ไหม |
+| `imputation_interval_recalibration.py` | ปรับช่วง 90% ใหม่ตามจำนวนชั่วโมงที่เงียบ |
+
+**สภาพอากาศ**
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `weather_fallback.py` | ใช้ค่าอากาศเก่าได้นานแค่ไหน และค่าเฉลี่ยรายเดือน/ชั่วโมงใช้แทนได้ไหม (ที่มาของเกณฑ์ 2 ชม.) |
+| `weather_horizon_oracle.py` | ถ้ารู้อากาศ ณ เวลาเป้าหมายแม่นยำ จะลด MAE ได้แค่ไหน (เพดานบน) |
+| `weather_train_serve_skew.py` | ข้อมูลอากาศตอนเทรน (Archive) ต่างจากตอนใช้งาน (Forecast) แค่ไหน ผ่าน Historical Forecast API |
+| `weather_skew_previous_runs.py` | วัดความต่างเดียวกันด้วย Previous Runs API |
+
+## diagnostics/
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `forecast_all_provinces.py` | เรียก `/api/forecast` ครบ 20 จังหวัดด้วยข้อมูลสด แล้วตรวจผลและการบันทึก DB |
+| `app_feature_parity.py` | feature เพื่อนบ้านและจุดความร้อนที่ `app.py` คำนวณ ตรงกับชุดข้อมูลเทรนไหม |
+| `live_feature_parity.py` | สูตร feature แบบใช้งานจริงตรงกับชุดข้อมูลเทรนไหม (ไม่เรียก `app.py`) |
+| `dataset_alignment.py` | พิสูจน์ว่าชุดข้อมูลที่สร้างใหม่มีเวลาถูกต้อง |
+| `openaq_timestamp_shift.py` | หาว่าป้ายเวลา `/measurements` เลื่อนกี่ชั่วโมง ต่อสถานี และคงที่ไหม |
+| `live_data_availability.py` | อายุข้อมูลล่าสุดของ OpenAQ ทั้ง 20 จังหวัดตอนนี้ |
+| `target_data_latency.py` | วัดความหน่วงของข้อมูลล่าสุดต่อจังหวัด เก็บสะสมลงไฟล์ |
+| `summarize_target_latency.py` | สรุปความหน่วงจาก log เพื่อกำหนด `IMPUTATION_MIN_K` (รันใหม่เมื่อพฤติกรรม OpenAQ เปลี่ยน) |
+| `capture_live_weather.py` | เก็บค่าอากาศปัจจุบันจาก Forecast API ไว้เทียบกับข้อมูลเทรนภายหลัง |
+| `check_nlg_factor_directions.py` | ตรวจว่าข้อความอธิบายปัจจัยในสรุปรายวันตรงกับทิศทางที่โมเดลเรียนรู้ (รันใหม่ทุกครั้งที่เทรนใหม่) |
+| `gemini_latency.py` | วัดเวลาตอบของ Gemini เพื่อตั้ง timeout |
+| `push_log_summary.py` | สรุปประวัติการส่ง Web Push จากตาราง `push_log` |
+| `firms_api_access.py` | ทดสอบการเข้าถึง FIRMS API |
+| `firms_nrt_vs_sp.py` | เทียบจุดความร้อนแบบ NRT (ใช้งานจริง) กับ SP (ใช้เทรน) |
+| `boundary_layer_height_availability.py` | Open-Meteo มีความสูงชั้นผสมครบช่วงไหม |
+| `loei_station_status.py` | ตรวจว่าทำไมสถานีจังหวัดเลยไม่มีข้อมูล และมีสถานีสำรองไหม |
+| `mahasarakham_sensor_quality.py` | ตรวจคุณภาพข้อมูลสถานีมหาสารคามเทียบจังหวัดข้างเคียง |
+| `amenity_density_quality.py` | จำนวนร้านค้าและสถานที่ใน OSM ใช้แทนความหนาแน่นเมืองได้ไหม |
+| `building_count_anomaly.py` | ตรวจจำนวนอาคารใน OSM ที่ผิดปกติ |
+
+## tools/
+
+| สคริปต์ | ใช้ทำอะไร |
+|---|---|
+| `run_mobile_test.ps1` | เตรียมทุกอย่างสำหรับทดสอบ Web Push บนมือถือผ่าน LAN ในคำสั่งเดียว |
+| `generate_dev_cert.py` | สร้าง TLS cert สำหรับทดสอบผ่าน HTTPS บนมือถือ |
+| `promote_admin.py` | ตั้ง user ให้เป็น admin |
+| `simulate_push_notification.py` | ส่ง Web Push ตัวอย่างไปยังอุปกรณ์ที่สมัครไว้ โดยไม่แตะ log ของการพยากรณ์ |
