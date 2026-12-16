@@ -88,22 +88,21 @@ figures/               # กราฟ/ภาพผลการทดลอง (�
 
 ## สคริปต์สำคัญ (`scripts/`)
 
-`scripts/` แยกโฟลเดอร์ตามหน้าที่ ดูคำอธิบายแต่ละหมวดและตารางชื่อเก่า→ชื่อใหม่ได้ที่ [scripts/README.md](scripts/README.md) — รายการด้านล่างคือไฟล์ที่จำเป็นต่อการรัน
+คำอธิบายของทุกสคริปต์อยู่ที่ [scripts/README.md](scripts/README.md) ด้านล่างนี้มีแค่ส่วนที่เกี่ยวกับการสร้างโมเดลและไฟล์ที่ `app.py` ใช้
 
-**Pipeline เตรียมข้อมูล + เทรนโมเดล** (รันตามลำดับถ้าต้องสร้างโมเดลใหม่ ดูหัวข้อ "ถ้าไฟล์หาย" ด้านล่าง):
-- `data/build_province_registry.py` — สร้าง registry 20 จังหวัด (query OpenAQ v3 โดยตรง)
-- `data/build_dataset.py` → `data/add_neighbor_feature.py` → `data/add_fire_hotspot_feature.py` → `data/add_neighbor_trend_feature.py` — 4 ขั้นตอนเตรียมข้อมูล (เรียกรวมด้วย `data/rebuild_dataset_pipeline.py`)
-- `diagnostics/dataset_alignment.py` — ตรวจสอบ timestamp alignment หลัง rebuild
-- `data/annotate_registry_timestamp_offset.py` — วัด/เขียน offset เวลาของแต่ละสถานีลง registry
-- `training/train_models.py` — **สคริปต์เทรนหลัก** (LightGBM+XGBoost pooled v3, source of truth ของ `FEATURE_COLS`/`DATA_PATH`/split ที่สคริปต์อื่นโหลดผ่าน `importlib`)
+**สร้างโมเดลใหม่** (รันตามลำดับ):
+1. `data/build_province_registry.py` สร้างทะเบียน 20 จังหวัดจาก OpenAQ v3
+2. `data/annotate_registry_timestamp_offset.py` วัด offset ป้ายเวลาของแต่ละสถานีลงทะเบียน (ต้องรันก่อนข้อ 3 เพราะข้อ 3 อ่านค่านี้ตอนดึง PM2.5)
+3. `data/rebuild_dataset_pipeline.py` สร้างชุดข้อมูลเทรน (เรียก `build_dataset.py` → `add_neighbor_feature.py` → `add_fire_hotspot_feature.py` → `add_neighbor_trend_feature.py`)
+4. `diagnostics/dataset_alignment.py` ตรวจว่าเวลาของชุดข้อมูลถูกต้อง
+5. `training/train_models.py` **สคริปต์เทรนหลัก** (LightGBM + XGBoost pooled v3) เป็นที่กำหนด `FEATURE_COLS`, `DATA_PATH` และการแบ่งข้อมูลที่สคริปต์อื่นโหลดผ่าน `importlib`
+6. `diagnostics/check_nlg_factor_directions.py` ตรวจว่าข้อความอธิบายปัจจัยในสรุปรายวัน (`_FACTOR_NARRATIVE_TH` ใน `app.py`) ยังตรงกับทิศทางที่โมเดลใหม่เรียนรู้
 
-**ประเมินผล/ใช้งานจริงใน `app.py`**:
-- `evaluation/shap_analysis.py` — **ถูก `app.py` import ตรง** สำหรับคำอธิบาย SHAP
-- `evaluation/backtest_recent.py`, `evaluation/zeroshot_transfer.py`, `evaluation/zeroshot_real_provinces.py` — ประเมินผล/zero-shot
-- `experiments/feature_set_timeblocked_cv.py` — วิธีมาตรฐานของโปรเจกต์สำหรับตัดสินใจเพิ่ม/ตัดฟีเจอร์
-- `experiments/imputation_accuracy.py`, `training/export_imputation_h_lite.py` — สูตร/config การเติมค่าสถานีเงียบ (H-lite)
-- `diagnostics/summarize_target_latency.py` — คำนวณค่าคงที่ `IMPUTATION_MIN_K` จาก latency log จริง
-- `tools/promote_admin.py` — ops utility สร้าง admin user
+**ไฟล์อื่นที่ `app.py` ใช้**:
+- `evaluation/shap_analysis.py` ถูก `app.py` import ตรง สำหรับคำอธิบาย SHAP
+- `models/imputation_h_lite_*.json` (การเติมค่าเมื่อสถานีเงียบ) สร้างด้วย `training/export_imputation_h_lite.py`
+- `models/weather_climatology_*.json` (ค่าอากาศเฉลี่ยเมื่อดึง Open-Meteo ไม่ได้) สร้างด้วย `data/export_weather_climatology.py`
+- ไฟล์ JSON ทั้งสองอยู่ใน git แล้ว ไม่ต้องรันเอง
 
 **เทส**: `python tests/manual/test_xxx.py` (สคริปต์รันตรง แตะ DB/เครือข่ายจริง แถวทดสอบใช้ปีหลอก เช่น 2100 และลบทิ้งเองหลังรัน)
 
@@ -139,6 +138,7 @@ python -c "import hashlib,sys; h=hashlib.sha256(open(sys.argv[1],'rb').read()).h
 1. `python scripts/data/rebuild_dataset_pipeline.py` (ดึงข้อมูลและสร้างชุดข้อมูลสะอาด พร้อม offset ป้ายเวลาจาก registry)
 2. `python scripts/training/train_models.py` (20 feature, hyperparameter ที่จูนแล้วอยู่ในสคริปต์)
 3. ปรับ path/ชื่อโมเดลใน `app.py` ให้ตรงกับไฟล์ใหม่ (`LGB_MODEL_PATH`, `XGB_MODEL_PATH`, `CONFORMAL_*`, `MODEL_LGB`, `MODEL_XGB`)
+4. `python scripts/diagnostics/check_nlg_factor_directions.py` แล้วแก้ `_FACTOR_NARRATIVE_TH` ใน `app.py` ถ้าทิศทางของปัจจัยใดเปลี่ยน
 
 ชุดข้อมูลเทรน (`data/multiprovince_pm25_features_raw_spatial_k1_firehotspot_nbtrend_20260919_174805.csv`)
 และข้อมูลจุดความร้อน (`data/firms_hotspots_isaan_*.csv`) ก็ไม่ได้อยู่ใน git เหมือนกัน (ไฟล์ใหญ่เกินลิมิต) และไม่มีที่สำรองไว้ที่ไหน —
