@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { BellOff } from '@lucide/vue'
 import { authState } from '../auth'
 import { provinceState } from '../provinces'
-import { notificationHistory, fetchNotificationHistory, summarizeHistoryItem, formatCardTime } from '../notifications'
+import { notificationHistory, fetchNotificationHistory, summarizeHistoryItem, historyTimeLabel } from '../notifications'
 import PushPrompt from '../components/PushPrompt.vue'
 import { t, provinceName as provinceLabel } from '../i18n'
 
@@ -12,7 +12,7 @@ import { t, provinceName as provinceLabel } from '../i18n'
 const route = useRoute()
 
 // ?province= มาจากลิงก์ของ Web Push (push_click_url ใน app.py) กด push ของจังหวัดไหนต้องเห็นประวัติจังหวัดนั้น
-// ไม่ใช่จังหวัดหลักหรือจังหวัดที่ดูค้างไว้ ถ้าไม่มี query (เข้าหน้านี้เอง) ทำแบบเดิม
+// ไม่ใช่จังหวัดหลักหรือจังหวัดที่ดูค้างไว้ ถ้าไม่มี query (เข้าหน้านี้เอง) ใช้จังหวัดตามปกติ
 // ค่าที่ไม่ใช่รูปแบบ slug ไม่เอา (backend ก็ตอบ 400 อยู่แล้ว แต่กันค่าแปลกไว้ตั้งแต่ตรงนี้)
 const queryProvince = computed(() => {
   const p = route.query.province
@@ -35,7 +35,8 @@ const provinceName = computed(
 const items = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
-    timeLabel: formatCardTime(item.recorded_at_th),
+    // "พยากรณ์เมื่อ" เฉพาะรายการที่มาจากผลพยากรณ์ ดู historyTimeLabel()
+    timeLabel: historyTimeLabel(item),
     summary: summarizeHistoryItem(item),
   })),
 )
@@ -76,7 +77,7 @@ const items = computed(() =>
           </div>
           <div v-if="item.summary.note" class="history-note">{{ item.summary.note }}</div>
           <div v-if="item.summary.transitionNote" class="history-note">{{ item.summary.transitionNote }}</div>
-          <div v-if="item.summary.goodNews" class="history-note history-note-good">{{ item.summary.goodNews }}</div>
+          <div v-if="item.summary.goodNews" class="history-note" :class="{ 'history-note-good': !item.summary.goodNewsAtRisk }">{{ item.summary.goodNews }}</div>
         </li>
       </ul>
     </div>

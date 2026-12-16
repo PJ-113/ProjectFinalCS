@@ -170,7 +170,7 @@ def main():
         eval_rows = pkgs[tag]["eval_by_horizon"]
         cov_mean = np.mean([r["coverage_after"] for r in eval_rows])
         print(f"  {tag}_only: coverage_after เฉลี่ย (ข้าม horizon, ไม่แยกฤดู) = {cov_mean:.1%}")
-    print("  (อ้างอิงเพิ่ม: CHANGELOG 128 พบ coverage เฉพาะช่วงฝุ่นวิกฤต >p90 บนโมเดล v3 ข้อมูลสะอาด นี้ "
+    print("  (อ้างอิงเพิ่ม: พบ coverage เฉพาะช่วงฝุ่นวิกฤต >p90 บนโมเดล v3 ข้อมูลสะอาด นี้ "
           "= LGB 85.3% / XGB 79.5% เทียบ k=1 เดิม LGB 84.9% / XGB 80.8%)")
 
     coverage_df = pd.DataFrame(coverage_rows)

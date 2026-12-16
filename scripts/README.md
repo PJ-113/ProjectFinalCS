@@ -7,18 +7,18 @@
 | โฟลเดอร์ | ใช้ทำอะไร |
 |---|---|
 | `data/` | ดึงข้อมูลดิบ (OpenAQ, Open-Meteo, FIRMS, OSM) และสร้าง training dataset + ทะเบียนจังหวัด |
-| `training/` | เทรน/จูนโมเดลที่ใช้จริง และ baseline เปรียบเทียบ (LSTM, Random Forest), export ค่าที่ `app.py` โหลด |
+| `training/` | เทรน/จูนโมเดลที่ใช้จริง และ export ค่าที่ `app.py` โหลด |
 | `evaluation/` | วัดผลโมเดล: backtest, zero-shot, เทียบ persistence, alert capability, SHAP, ตัวเลขสำหรับเล่ม |
 | `experiments/` | งานวิจัยตัดสินใจออกแบบ: เลือก feature (`feature_*`), ablation, conformal, imputation, weather fallback, ยืนยันบน test split (`confirm_*`) |
 | `diagnostics/` | ตรวจข้อมูลสด/สถานี/API และ train-serve parity |
-| `tools/` | เครื่องมือ dev/ops: cert มือถือ, ไอคอน badge, ตั้ง admin, จำลอง Web Push |
+| `tools/` | เครื่องมือ dev/ops: cert มือถือ, ตั้ง admin, จำลอง Web Push |
 | `legacy/` | ระบบเก่า (ขอนแก่นสถานีเดียว, Air4Thai, Prophet, โมเดล v1/v2) — ไม่ได้ใช้แล้ว เก็บไว้เป็นประวัติ ชื่อไฟล์คงเดิม |
 
-เทสอยู่ที่ `tests/`: `tests/unit/` = pytest ที่ CI รัน, `tests/manual/` = สคริปต์รันตรงที่แตะ DB/เครือข่ายจริง
+เทสอยู่ที่ `tests/manual/`: สคริปต์รันตรง (`python tests/manual/<ไฟล์>.py`) ที่แตะ DB/เครือข่ายจริง
 
-## ชื่อเก่า → ที่อยู่ใหม่ (จัดระเบียบ 2026-11-25, CHANGELOG 278)
+## ชื่อเก่า → ที่อยู่ใหม่ (จัดระเบียบ 2026-11-25)
 
-CHANGELOG ก่อนข้อ 278 อ้างชื่อเก่าในคอลัมน์ซ้าย
+เอกสารเก่าบางส่วนอ้างชื่อเก่าในคอลัมน์ซ้าย
 
 | ชื่อเดิม (`scripts/`) | ที่อยู่ใหม่ |
 |---|---|
@@ -107,7 +107,6 @@ CHANGELOG ก่อนข้อ 278 อ้างชื่อเก่าใน�
 | `fetch_raw_pm25_isaan.py` | `scripts/data/fetch_raw_pm25.py` |
 | `fit_air4thai_openaq_calibration.py` | `scripts/legacy/fit_air4thai_openaq_calibration.py` |
 | `generate_dev_cert.py` | `scripts/tools/generate_dev_cert.py` |
-| `generate_push_badge.py` | `scripts/tools/generate_push_badge.py` |
 | `investigate_time_cyclical_drop.py` | `scripts/experiments/time_cyclical_drop.py` |
 | `measure_gemini_latency.py` | `scripts/diagnostics/gemini_latency.py` |
 | `measure_target_data_latency.py` | `scripts/diagnostics/target_data_latency.py` |
@@ -150,11 +149,8 @@ CHANGELOG ก่อนข้อ 278 อ้างชื่อเก่าใน�
 | `test_risk_score.py` | `tests/manual/test_risk_score.py` |
 | `test_web_push.py` | `tests/manual/test_web_push.py` |
 | `train_baseline_lgb_v2.py` | `scripts/legacy/train_baseline_lgb_v2.py` |
-| `train_lstm_multiprovince.py` | `scripts/training/train_lstm_hybrid.py` |
-| `train_lstm_plain_multiprovince.py` | `scripts/training/train_lstm_plain.py` |
 | `train_multiprovince_models.py` | `scripts/training/train_models.py` |
 | `train_multiprovince_models_all20.py` | `scripts/experiments/train_models_all20.py` |
-| `train_rf_multiprovince.py` | `scripts/training/train_random_forest.py` |
 | `train_xgb_prophet_v2.py` | `scripts/legacy/train_xgb_prophet_v2.py` |
 | `tune_fire_hotspot_hyperparams.py` | `scripts/experiments/feature_fire_hotspot_window.py` |
 | `tune_model_hyperparams_pooled.py` | `scripts/training/tune_hyperparams.py` |
@@ -175,5 +171,3 @@ CHANGELOG ก่อนข้อ 278 อ้างชื่อเก่าใน�
 | `verify_app_feature_parity.py` | `scripts/diagnostics/app_feature_parity.py` |
 | `verify_clean_dataset_alignment.py` | `scripts/diagnostics/dataset_alignment.py` |
 | `verify_forecast_all_provinces.py` | `scripts/diagnostics/forecast_all_provinces.py` |
-
-`tests/*.py` (pytest เดิม) → `tests/unit/`

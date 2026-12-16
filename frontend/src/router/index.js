@@ -13,6 +13,18 @@ const router = createRouter({
       component: DashboardMap,
     },
     {
+      // ค่าฝุ่นที่วัดได้จริงย้อนหลัง 7/30/90 วัน ไม่ต้อง login
+      path: '/history',
+      name: 'history',
+      component: () => import('../views/HistoryView.vue'),
+    },
+    {
+      // หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News ไม่ต้อง login
+      path: '/news',
+      name: 'news',
+      component: () => import('../views/NewsView.vue'),
+    },
+    {
       path: '/compare',
       name: 'compare',
       component: () => import('../views/CompareView.vue'),
@@ -64,6 +76,12 @@ const router = createRouter({
       name: 'settings-password',
       component: () => import('../views/SettingsPasswordView.vue'),
       meta: { requiresAuth: true },
+    },
+    {
+      // หน้าเกี่ยวกับ ไม่ต้อง login
+      path: '/settings/about',
+      name: 'settings-about',
+      component: () => import('../views/SettingsAboutView.vue'),
     },
     {
       // ลิงก์/bookmark เก่าของหน้าโปรไฟล์

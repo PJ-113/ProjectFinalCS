@@ -4,7 +4,7 @@ import { Bell, BellDot, TriangleAlert, Info, Sparkles, Settings, TrendingUp, Tre
 import { authState, fetchCurrentUser, isAdmin } from '../auth'
 import {
   notificationState,
-  fetchForecast,
+  watchSelectedProvince,
   fetchHomeProvinceStatus,
   buildRiskAlert,
   RISK_ALERT_NOTE,
@@ -14,11 +14,13 @@ import {
   notificationHistory,
   fetchNotificationHistory,
   summarizeHistoryItem,
-  formatCardTime,
+  historyTimeLabel,
+  riskJump,
 } from '../notifications'
-import { provinceState, fetchProvinces } from '../provinces'
-import { t } from '../i18n'
-// ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/ ไม่ใช้ src/assets/logo-icon.svg ซึ่งเป็นโลโก้เก่า
+import { useRouter } from 'vue-router'
+import { provinceState, fetchProvinces, selectProvince } from '../provinces'
+import { t, provinceName } from '../i18n'
+// ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/
 const logoIcon = '/pwa-192x192.png'
 
 // เปิด/ปิดปุ่ม login, register, ตั้งค่า และกระดิ่ง
@@ -44,7 +46,7 @@ function refreshNotificationWatch() {
   if (authState.user?.home_province) {
     fetchHomeProvinceStatus(authState.user.home_province)
   } else {
-    fetchForecast()
+    watchSelectedProvince()
   }
 }
 
@@ -72,6 +74,26 @@ watch(() => authState.user?.home_province, () => {
   if (SHOW_EXTRA_FEATURES) refreshNotificationWatch()
 })
 
+const router = useRouter()
+
+// ชื่อจังหวัดที่หัวกล่องกระดิ่ง กระดิ่งเฝ้าจังหวัดหลักถ้าตั้งไว้ ไม่งั้นจังหวัดที่เปิดดู
+// (เงื่อนไขเดียวกับ refreshNotificationWatch และ toggleNotif) ใส่ไว้เพราะคนที่เปิดดูจังหวัดอื่น
+// อาจคิดว่าคำเตือนในกระดิ่งเป็นของจังหวัดที่เปิดดูอยู่
+const bellProvinceName = computed(() => {
+  const slug = authState.user?.home_province || provinceState.selected
+  return provinceName(provinceState.list.find((p) => p.province_en === slug))
+})
+
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน: ไปกราฟรายชั่วโมงของจังหวัดที่กระดิ่งเฝ้าอยู่
+// กระดิ่งเฝ้า home_province ซึ่งอาจไม่ใช่จังหวัดที่หน้าแรกเปิดอยู่ จึงสลับจังหวัดก่อน ไม่งั้นจะไปเจอกราฟจังหวัดอื่น
+function goToLaterRisk() {
+  notifOpen.value = false
+  const watched = authState.user?.home_province || provinceState.selected
+  if (watched !== provinceState.selected) selectProvince(watched)
+  riskJump.pending = true
+  if (router.currentRoute.value.path !== '/') router.push('/')
+}
+
 // คิด summary/timeLabel ครั้งเดียวต่อ item ไม่ต้องเรียกซ้ำหลายรอบใน template
 const riskAlertText = computed(() =>
   notificationState.riskAlert ? buildRiskAlert(notificationState.riskAlert, notificationState.riskGroup) : null,
@@ -82,7 +104,7 @@ const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toU
 const historyItems = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
-    timeLabel: formatCardTime(item.recorded_at_th),
+    timeLabel: historyTimeLabel(item),
     summary: summarizeHistoryItem(item),
   })),
 )
@@ -100,6 +122,8 @@ const historyItems = computed(() =>
       </router-link>
       <nav class="app-header-nav desktop-only" :aria-label="t('เมนูหลัก')">
         <router-link to="/" class="nav-tab" exact-active-class="nav-tab-active">{{ t('พยากรณ์') }}</router-link>
+        <router-link to="/history" class="nav-tab" active-class="nav-tab-active">{{ t('ข้อมูลย้อนหลัง') }}</router-link>
+        <router-link to="/news" class="nav-tab" active-class="nav-tab-active">{{ t('ข่าว') }}</router-link>
         <router-link v-if="SHOW_COMPARE && isAdmin()" to="/compare" class="nav-tab" active-class="nav-tab-active">{{ t('เปรียบเทียบ') }}</router-link>
         <router-link v-if="SHOW_MAP" to="/map" class="nav-tab" active-class="nav-tab-active">Maps</router-link>
       </nav>
@@ -117,22 +141,24 @@ const historyItems = computed(() =>
         <div v-if="notifOpen" class="notif-backdrop" @click="notifOpen = false"></div>
         <div v-if="notifOpen" class="notif-dropdown" role="dialog" :aria-label="t('การแจ้งเตือน')">
           <div class="notif-grip" aria-hidden="true"></div>
-          <div class="notif-dropdown-title">{{ t('การแจ้งเตือน') }}</div>
+          <div class="notif-dropdown-title">
+            {{ t('การแจ้งเตือน') }}<span v-if="bellProvinceName" class="notif-title-province"> · {{ bellProvinceName }}</span>
+          </div>
           <div v-if="notificationState.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <template v-else>
-            <!-- คำเตือนฝุ่นสูงข้อความเดียว แทนกล่อง "ใกล้ถึงช่วงเสี่ยง" กับ "ช่วงนี้ฝุ่นสูง" ที่เคยแยกกัน
-                 ใช้ builder ตัวเดียวกับแบนเนอร์หน้าแรก กล่องเดิมส่ง notificationState (camelCase) เข้า builder ที่อ่าน
-                 snake_case เลยขึ้น undefined/{time} ตอนรวมก็แก้ไปด้วย -->
+            <!-- คำเตือนฝุ่นสูงข้อความเดียว ใช้ builder ตัวเดียวกับแบนเนอร์หน้าแรก -->
             <div v-if="riskAlertText" class="notif-item notif-item-alert">
               <TriangleAlert :size="22" :stroke-width="2" aria-hidden="true" />
               <span class="notif-alert-body">
                 <strong>{{ riskAlertText.title }}</strong>
                 <span>{{ riskAlertText.sub }}</span>
+                <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="goToLaterRisk">
+                  {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+                </button>
                 <span class="notif-alert-note">{{ t(RISK_ALERT_NOTE) }}</span>
               </span>
             </div>
-            <!-- ระดับฝุ่นเปลี่ยนในรอบล่าสุด เดิมมีแค่ในประวัติกับ Web Push ส่วนนี้เลยขึ้น "ปกติ"
-                 ทั้งที่ push เพิ่งบอกว่าอากาศแย่ลง ใช้ข้อความเดียวกับประวัติและ push -->
+            <!-- ระดับฝุ่นเปลี่ยนในรอบล่าสุด ใช้ข้อความเดียวกับประวัติและ push -->
             <div
               v-if="notificationState.transition"
               class="notif-item"
@@ -154,9 +180,10 @@ const historyItems = computed(() =>
               <span>{{ buildStationSilenceMessage(notificationState.staleHours) }}</span>
             </div>
             <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) วางไว้ท้ายสุด เพราะเรื่องความเสี่ยงกับคุณภาพข้อมูลสำคัญกว่า -->
-            <div v-if="notificationState.trendDirection === 'down'" class="notif-item notif-item-good">
+            <div v-if="notificationState.trendDirection === 'down'" class="notif-item"
+                 :class="notificationState.trendAtRisk ? 'notif-item-info' : 'notif-item-good'">
               <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
-              <span>{{ buildImprovingTrendMessage(notificationState.trendPeriod) }}</span>
+              <span>{{ buildImprovingTrendMessage(notificationState.trendPeriod, notificationState.trendDay, notificationState.trendAtRisk) }}</span>
             </div>
             <div
               v-if="!riskAlertText && !notificationState.transition
@@ -168,7 +195,8 @@ const historyItems = computed(() =>
             </div>
           </template>
 
-          <div class="notif-dropdown-title notif-history-title">{{ t('ประวัติล่าสุด') }}</div>
+          <!-- ใช้คำว่า "ประวัติการแจ้งเตือน" ให้ชัดว่าไม่ใช่ข้อมูลปัจจุบัน -->
+          <div class="notif-dropdown-title notif-history-title">{{ t('ประวัติการแจ้งเตือน') }}</div>
           <div v-if="notificationHistory.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <div v-else-if="historyItems.length === 0" class="notif-empty">{{ t('ยังไม่มีประวัติการแจ้งเตือน') }}</div>
           <ul v-else class="notif-history-list">
@@ -180,7 +208,7 @@ const historyItems = computed(() =>
               </span>
               <span v-if="item.summary.note" class="notif-history-note">{{ item.summary.note }}</span>
               <span v-if="item.summary.transitionNote" class="notif-history-note">{{ item.summary.transitionNote }}</span>
-              <span v-if="item.summary.goodNews" class="notif-history-note notif-history-note-good">{{ item.summary.goodNews }}</span>
+              <span v-if="item.summary.goodNews" class="notif-history-note" :class="{ 'notif-history-note-good': !item.summary.goodNewsAtRisk }">{{ item.summary.goodNews }}</span>
             </li>
           </ul>
 
@@ -415,6 +443,7 @@ const historyItems = computed(() =>
   font-size: 1rem;
   color: var(--ink);
 }
+.notif-title-province { font-weight: 600; color: var(--muted); }
 
 .notif-empty {
   color: var(--muted);

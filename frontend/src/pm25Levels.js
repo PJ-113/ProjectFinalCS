@@ -18,8 +18,7 @@ export function levelIndex(pm25) {
   return i === -1 ? PM25_LEVELS.length - 1 : i;
 }
 
-// ตำแหน่ง (0-100%) ของตัวชี้บนแถบสเกล 5 ช่องเท่ากัน ตำแหน่งในช่องคิดตามสัดส่วนในช่วงของระดับนั้น
-// ระดับสุดท้าย (>75) ไม่มีเพดาน ใช้ 75-125 เป็นช่วงแสดงผล ค่าที่เกินจะชิดขวาสุด
+
 const SCALE_LOWS = [0, 15, 25, 37.5, 75];
 const SCALE_HIGHS = [15, 25, 37.5, 75, 125];
 export function scaleMarkerPct(pm25) {

@@ -1,8 +1,6 @@
 import { reactive } from 'vue'
 
-// ธีมสว่าง/มืด เลือกได้ 3 แบบในหน้าตั้งค่า: 'light' | 'dark' | 'system'
-// เลือกสว่างหรือมืดจะเก็บไว้ใน localStorage ถ้าเลือก "ตามระบบ" จะลบค่านั้นทิ้งแล้วตามธีมเครื่อง
-// (prefers-color-scheme) รวมถึงตอนเครื่องสลับโหมดระหว่างใช้ ทุกหน้าอ่านธีมจาก data-theme บน <html>
+
 const STORAGE_KEY = 'pm25_theme'
 const THEME_COLOR = { light: '#f6f4ef', dark: '#0e1013' } // meta theme-color = สี --ground ของแต่ละธีม
 

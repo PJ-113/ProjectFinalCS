@@ -9,9 +9,8 @@ export default defineConfig({
   plugins: [
     vue(),
     VitePWA({
-      // ใช้ injectManifest แทน generateSW เดิม เพราะต้องมี service worker ของเราเอง (src/sw.js)
+      // ใช้ injectManifest แทน generateSW เพราะต้องมี service worker ของเราเอง (src/sw.js)
       // ที่รับ event push/notificationclick ได้ ซึ่ง generateSW ไม่ให้เขียนเอง
-      // (ลอง dry-run แล้ว รายการ precache ออกมาเหมือนเดิมทุกไฟล์)
       strategies: 'injectManifest',
       srcDir: 'src',
       filename: 'sw.js',

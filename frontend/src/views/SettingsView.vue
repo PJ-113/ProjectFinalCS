@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChevronRight, Lock, LogOut, Bell, BellOff, User, MapPin } from '@lucide/vue'
+import { ChevronRight, Lock, LogOut, Bell, BellOff, User, MapPin, Info } from '@lucide/vue'
 import { authState, logout } from '../auth'
 import { provinceState } from '../provinces'
 import { themeState, setTheme } from '../theme'
@@ -9,7 +9,7 @@ import { usePushStatus } from '../pushStatus'
 import ProvincePickerSheet from '../components/ProvincePickerSheet.vue'
 import { t, localeState, setLocale, provinceName } from '../i18n'
 
-// หน้าตั้งค่า (แทนหน้าโปรไฟล์เดิม) เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
+// หน้าตั้งค่า เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
 // ส่วนบัญชี (ข้อมูลส่วนตัว เปลี่ยนรหัสผ่าน ออกจากระบบ) แสดงเฉพาะตอน login แล้ว
 // หน้าย่อยอยู่ที่ /settings/profile (SettingsProfileView.vue) และ /settings/password (SettingsPasswordView.vue)
 const router = useRouter()
@@ -41,8 +41,8 @@ const THEME_OPTIONS = [
 ]
 
 // Web Push: watchedProvince ใช้เป็นจังหวัดเริ่มต้นตอนกดเปิดครั้งแรกเท่านั้น (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่ดูอยู่)
-// หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) ซึ่งเปลี่ยนได้จากแถว
-// "จังหวัดที่แจ้งเตือน" และไม่เปลี่ยนตามจังหวัดที่ดู (เดิมแสดง watchedProvince ซึ่งอาจไม่ตรงกับความจริง)
+// หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) เปลี่ยนได้จากแถว
+// "จังหวัดที่แจ้งเตือน" และไม่เปลี่ยนตามจังหวัดที่ดู
 const watchedProvince = computed(() => authState.user?.home_province || provinceState.selected)
 const push = usePushStatus(watchedProvince)
 const pushedProvinceName = computed(
@@ -232,6 +232,24 @@ async function handleLogout() {
       </section>
       <p v-if="push.errorMsg.value" class="push-error" role="alert">{{ push.errorMsg.value }}</p>
         </div>
+      </div>
+
+      <!-- ข้อมูล: หน้าเกี่ยวกับ แสดงทั้งตอน login และไม่ได้ login -->
+      <div class="section">
+        <div class="section-head">
+          <h2 class="group-label">{{ t('ข้อมูล') }}</h2>
+          <p class="section-desc">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</p>
+        </div>
+        <section class="group">
+          <router-link to="/settings/about" class="row">
+            <Info :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+            <span class="row-text">
+              <span class="row-title">{{ t('เกี่ยวกับ DustCast24') }}</span>
+              <span class="row-sub">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</span>
+            </span>
+            <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
+          </router-link>
+        </section>
       </div>
 
       <!-- ออกจากระบบ: แยกเป็นการ์ดไว้ล่างสุด จะได้ไม่เผลอกด -->

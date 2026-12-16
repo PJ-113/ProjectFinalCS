@@ -1,6 +1,5 @@
-// service worker ที่เขียนเอง (โหมด injectManifest ดู vite.config.js) แทน generateSW เดิม
-// ต้องเขียนเองเพราะ generateSW ไม่ให้เพิ่ม event listener (push/notificationclick)
-// อะไรที่ workbox: {...} เคยทำให้ใน generateSW ต้องมาเขียนเองที่นี่ทั้งหมด
+// service worker ที่เขียนเอง (โหมด injectManifest ดู vite.config.js) เพราะ generateSW
+// เพิ่ม event listener push/notificationclick ไม่ได้ สิ่งที่ generateSW เคยทำให้จึงต้องเขียนเองที่นี่
 
 import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching'
 import { registerRoute, NavigationRoute } from 'workbox-routing'
@@ -9,16 +8,14 @@ import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 import { clientsClaim } from 'workbox-core'
 
-// generateSW เดิมให้ registerType: 'autoUpdate' (เปิดใช้ service worker ตัวใหม่ทันที) มาเอง
-// ตอนนี้ต้องสั่งเองสองบรรทัดนี้
+// เปิดใช้ service worker ตัวใหม่ทันทีที่ติดตั้ง (แบบ registerType: 'autoUpdate')
 self.skipWaiting()
 clientsClaim()
 
 // vite-plugin-pwa จะแทนที่ self.__WB_MANIFEST ด้วยรายการไฟล์ precache ตอน build
 precacheAndRoute(self.__WB_MANIFEST)
 
-// /api/* ต้องได้ข้อมูลสดเสมอ ไม่ cache ปล่อยให้ไปที่ network ทุกครั้ง
-// service worker ดูแลแค่ไฟล์ static (JS/CSS/HTML) (เดิมคือ navigateFallbackDenylist)
+// เปิดหน้าใดก็ตอบด้วย index.html ที่ precache ไว้ (SPA) ยกเว้น /api/* ที่ต้องไปที่ network เสมอ
 registerRoute(
   new NavigationRoute(createHandlerBoundToURL('/index.html'), {
     denylist: [/^\/api\//],

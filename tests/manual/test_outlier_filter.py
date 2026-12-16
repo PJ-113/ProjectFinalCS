@@ -1,15 +1,14 @@
 """
-ทดสอบการกรองค่า PM2.5/สภาพอากาศผิดปกติจากเซนเซอร์ก่อนเข้ากระบวนการพยากรณ์ (_filter_pm25_outliers, _check_weather
-ที่ขยายแล้ว, fetch_current_weather_batch ที่แก้บั๊ก all-or-nothing) — assert ธรรมดา ไม่มี pytest, ไม่แตะ DB จริง,
+ทดสอบการกรองค่า PM2.5/สภาพอากาศผิดปกติจากเซนเซอร์ก่อนเข้ากระบวนการพยากรณ์ (_filter_pm25_outliers, _check_weather,
+fetch_current_weather_batch แบบ all-or-nothing) — assert ธรรมดา ไม่มี pytest, ไม่แตะ DB จริง,
 ไม่ยิง network จริง (สร้างข้อมูลสังเคราะห์/monkeypatch เอง)
 
   1. _filter_pm25_outliers(): hard bound (ติดลบ/>1500), isolated spike-revert (เจอจริงแบบ khonkaen
      2024-06-14/2024-08-28: ~18->~55->~17), เหตุการณ์จริงที่ค่อยๆ เปลี่ยนแปลงต่อเนื่อง (จำลองแบบ buengkan 226.4)
      ต้องไม่ถูกกรอง, แถวล่าสุด (anchor) ไม่ถูกแตะโดย spike-revert check, USE_OUTLIER_FILTER=False -> parity เดิม
-  2. _check_weather() ที่ขยายแล้ว: แต่ละ field ผิดปกติถูก reject ทีละตัว, ค่าปกติผ่าน, toggle-off คืน behavior เดิม
-  3. fetch_current_weather_batch(): ยืนยันว่ายังคง all-or-nothing เหมือนเดิม (ค่าผิดปกติจังหวัดเดียวทำให้ raise
-     ทั้ง batch) — ตั้งใจไม่เปลี่ยน behavior นี้ เพราะ tests/manual/test_input_fallback.py:160/165 มี test คุมไว้อยู่แล้ว
-     ว่าเป็น design ที่จงใจ (prefetch สำเร็จ = ครบทุกจังหวัด, ไม่สำเร็จ = ไม่มีใครเข้า cache เลย) ไม่ใช่บั๊ก
+  2. _check_weather(): แต่ละ field ผิดปกติถูก reject ทีละตัว, ค่าปกติผ่าน, USE_OUTLIER_FILTER=False ไม่ตรวจช่วงค่า
+  3. fetch_current_weather_batch(): all-or-nothing (ค่าผิดปกติจังหวัดเดียวทำให้ raise ทั้ง batch) ตั้งใจให้เป็นแบบนี้
+     prefetch สำเร็จ = ครบทุกจังหวัด ไม่สำเร็จ = ไม่มีจังหวัดไหนเข้า cache (test_input_fallback.py ก็ตรวจเรื่องนี้)
   4. integration: fetch_recent_pm25_openaq()/_hours() ผ่าน mock ของ _openaq_get คืนค่าที่มี outlier ฝังอยู่ ->
      ยืนยันว่า outlier หายไปจาก df ที่คืนกลับมา
 

@@ -102,7 +102,7 @@ HEADERS = {"X-API-Key": OPENAQ_KEY}
 
 def fetch_pm25(sensor_id, offset_hours=0):
     """ดึง pm25 จาก OpenAQ แล้วแก้ offset_hours: บางสถานีป้ายเวลาของ /measurements เลื่อนไป
-    offset_hours ชม. บวกเข้า datetime_utc ให้ตรงเวลาจริง (offset=0 = พฤติกรรมเดิม)"""
+    offset_hours ชม. บวกเข้า datetime_utc ให้ตรงเวลาจริง (offset=0 = ไม่เลื่อน)"""
     offset = pd.Timedelta(hours=offset_hours)
 
     def fetch_chunk(dt_from, dt_to):
@@ -329,7 +329,7 @@ def main():
     combined = pd.concat(all_frames, ignore_index=True)
     self_check(combined)
 
-    print("\nคำนวณ pm25_neighbor_avg (spatial-lag feature, task F/CHANGELOG 94)...")
+    print("\nคำนวณ pm25_neighbor_avg (spatial-lag feature, task F)...")
     registry_provinces = {p["province_en"]: p for p in registry["provinces"]}
     combined = add_spatial_lag_feature(combined, registry_provinces)
     n_missing_spatial = combined["pm25_neighbor_avg"].isna().sum()

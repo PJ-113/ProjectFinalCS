@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { House, ChartColumn, Settings } from '@lucide/vue'
+import { House, History, Newspaper, ChartColumn, Settings } from '@lucide/vue'
 import { isAdmin } from '../auth'
 import { t } from '../i18n'
 
@@ -14,6 +14,8 @@ const route = useRoute()
 const tabs = computed(() => {
   const list = [
     { to: '/', label: t('พยากรณ์'), icon: House },
+    { to: '/history', label: t('ข้อมูลย้อนหลัง'), icon: History },
+    { to: '/news', label: t('ข่าว'), icon: Newspaper },
   ]
   if (isAdmin()) list.push({ to: '/compare', label: t('เปรียบเทียบ'), icon: ChartColumn })
   list.push({ to: '/settings', label: t('ตั้งค่า'), icon: Settings })

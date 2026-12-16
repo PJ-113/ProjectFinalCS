@@ -4,7 +4,7 @@ import { Check, ChevronLeft, TriangleAlert } from '@lucide/vue'
 import { changePassword } from '../auth'
 import { t } from '../i18n'
 
-// แยกออกมาจากหน้าโปรไฟล์เดิม เป็นหน้าย่อยของ /settings
+// หน้าย่อยของ /settings: เปลี่ยนรหัสผ่าน
 const currentPassword = ref('')
 const newPassword = ref('')
 const confirmNewPassword = ref('')

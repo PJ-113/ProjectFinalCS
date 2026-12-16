@@ -1,5 +1,5 @@
 """
-ตรวจ train/serve skew ของ 3 feature ใหม่: สูตรแบบ live (ใช้ข้อมูลถึงเวลา t เหมือน build_feature_row
+ตรวจ train/serve skew ของ 3 feature เพื่อนบ้านและจุดความร้อน: สูตรแบบ live (ใช้ข้อมูลถึงเวลา t เหมือน build_feature_row
 ใน app.py) ให้ค่าตรงกับแถวใน dataset เทรนไหม
   - pm25_neighbor_avg : pm25 ของจังหวัดที่ใกล้สุด (k=1) ณ เวลา t
   - nb_trend_12h      : neighbor(t) - neighbor(t-12h)

@@ -2,18 +2,19 @@
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
   Laugh, Smile, Meh, Frown, Angry, ThermometerSun, Droplets, Wind,
-  MapPin, ChevronDown, TriangleAlert, Info, Sparkles,
+  MapPin, ChevronDown, ChevronRight, TriangleAlert, Info, Sparkles,
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning,
   TrendingUp, TrendingDown, Footprints, Bike, Flame,
 } from "@lucide/vue";
 import {
   fetchForecast, fetchCurrentPm25, formatCardTime,
-  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage,
+  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage, riskJump,
 } from "../notifications";
 import { riskScoreState, setActivity, ACTIVITY_LEVELS, ACTIVITY_EXAMPLES, computeRiskScore, riskScoreAdvice } from "../riskScore";
 import { provinceState, selectProvince } from "../provinces";
-import { statusClass, severityVar, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Levels";
+import { statusClass, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Levels";
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
+import { smoothPathD } from "../chartPath";
 import DailyAdviceCard from "../components/DailyAdviceCard.vue";
 import { t, clock, isEn, localeState, provinceName } from "../i18n";
 import L from "leaflet";
@@ -21,8 +22,7 @@ import "leaflet/dist/leaflet.css";
 import isaanMaskGeoJson from "../assets/isaan_provinces_mask.json";
 import isaanBoundaryGeoJson from "../assets/isaan_provinces_boundary.json";
 
-// ===== การ์ดแผนที่ภาพรวมทั้งภาค (ย้ายมาจาก MapView.vue ฝังไว้ในหน้าแทนการแยกแท็บ)
-// หน้านี้คือหน้าแรก "/" แทน ForecastView.vue เดิมแล้ว
+// ===== การ์ดแผนที่ภาพรวมทั้งภาค =====
 const overviewState = ref("loading"); // "loading" | "error" | "content"
 const overviewError = ref("");
 const mapEl = ref(null);
@@ -33,15 +33,14 @@ const markerByProvince = new Map();
 const focusedProvince = ref(null);
 
 // fill:false ใน Leaflet จะทำให้แตะได้แค่เส้นขอบบางๆ แตะกลางจังหวัดไม่ติด
-// เลยใช้ fill:true กับ fillOpacity:0 แทน หน้าตาเหมือนเดิมแต่แตะได้ทั้งพื้นที่
+// เลยใช้ fill:true กับ fillOpacity:0 แทน หน้าตาไม่เปลี่ยนแต่แตะได้ทั้งพื้นที่
 const BOUNDARY_STYLE_DEFAULT = { color: "#3b82f6", weight: 1.5, fill: true, fillOpacity: 0, dashArray: "4,3", opacity: 0.7 };
 const BOUNDARY_STYLE_SELECTED = { color: "#2563eb", weight: 2.5, fill: true, fillColor: "#60a5fa", fillOpacity: 0.45, dashArray: null, opacity: 1 };
 
 const ISAAN_CENTER = [15.8, 103.5];
 const ISAAN_ZOOM = 7;
-// ให้ต่ำกว่า ISAAN_ZOOM (7) หนึ่งขั้น เดิม minZoom เท่ากับ zoom เริ่มต้นพอดี
-// พอ fitBoundaryView() อยากซูมออกเพื่อให้พอดีกับกล่องที่แคบหรือเตี้ยกว่า (เช่นบนมือถือ) ก็ซูมออกไม่ได้
-// จังหวัดที่อยู่ขอบเหนือหรือใต้สุดเลยโดนตัด จึงต้องให้ซูมออกได้มากกว่าค่าเริ่มต้นเสมอ
+// ต่ำกว่า ISAAN_ZOOM หนึ่งขั้น ให้ fitBoundaryView() ซูมออกได้เมื่อกล่องแผนที่เล็ก (เช่นมือถือ)
+// ไม่งั้นจังหวัดขอบเหนือหรือใต้สุดจะโดนตัด
 const ISAAN_MIN_ZOOM = 6;
 const ISAAN_MAX_BOUNDS = [
   [13.5, 100.2],
@@ -54,10 +53,6 @@ const overviewHorizon = ref(0);
 
 function markerIcon(value, color, name, isSelected) {
   const label = value != null ? Math.round(value) : "-";
-  // แสดงชื่อถาวรเฉพาะจังหวัดที่เลือกอยู่ (provinceState.selected) ไม่ใช่ทั้ง 20 จังหวัด
-  // เคยลองแสดงทุกจังหวัดแล้วรกเกินไป เพราะบางจังหวัดอยู่ใกล้กันมาก จังหวัดอื่นยังดูชื่อได้จาก tooltip หรือแตะเปิด popup
-  // ชื่อวางแบบ absolute ใต้วงกลม (ดู CSS .map-marker-name) แทนการขยาย iconSize/iconAnchor ตามความยาวชื่อ
-  // จุดยึดพิกัดจะได้ตรงกลางวงกลมเสมอไม่ว่าชื่อจะยาวแค่ไหน
   const nameHtml = isSelected ? `<div class="map-marker-name">${name}</div>` : "";
   const badgeClass = isSelected ? "map-marker-badge map-marker-badge-selected" : "map-marker-badge";
   return L.divIcon({
@@ -68,9 +63,6 @@ function markerIcon(value, color, name, isSelected) {
   });
 }
 
-// ไฮไลต์เส้นขอบ ซูมเข้าจังหวัดที่ระบุ และอัปเดตป้ายชื่อบนหมุด แยกออกมาจาก focusProvince()
-// เพื่อให้ทำงานทุกครั้งที่ provinceState.selected เปลี่ยน ไม่ใช่แค่ตอนแตะแผนที่ (ดู watch ข้างล่าง)
-// เดิมถ้าเปลี่ยนจังหวัดจาก ProvincePickerSheet หรือ header เส้นขอบจะค้างอยู่ที่จังหวัดที่เคยแตะล่าสุด
 function highlightProvinceOnMap(provinceEn) {
   if (!mapInstance || !boundaryLayer) return;
   boundaryLayer.eachLayer((layer) => layer.setStyle(BOUNDARY_STYLE_DEFAULT));
@@ -84,14 +76,11 @@ function highlightProvinceOnMap(provinceEn) {
   if (lastOverviewProvinces.length) createOrUpdateMarkers(lastOverviewProvinces);
 }
 
-// แตะหมุดจังหวัดไหนก็เปลี่ยน provinceState ทันที (การ์ดอื่นจะโหลดข้อมูลจังหวัดใหม่เองผ่าน watch ที่มีอยู่)
-// การไฮไลต์ ซูม และป้ายชื่อทำใน watch(() => provinceState.selected) ข้างล่างทั้งหมด
-// ไม่เรียก highlightProvinceOnMap() ตรงนี้อีก จะได้ไม่ทำซ้ำสองรอบ
+
 function focusProvince(provinceEn) {
   selectProvince(provinceEn);
 }
 
-// ปุ่ม "ดูภาพรวมทั้งภาค" (แสดงตอนกำลังดูจังหวัดเดียว) เลิกไฮไลต์แล้วซูมออกให้เห็นครบ 20 จังหวัด
 function clearProvinceFocus() {
   if (!mapInstance || !boundaryLayer) return;
   boundaryLayer.eachLayer((layer) => layer.setStyle(BOUNDARY_STYLE_DEFAULT));
@@ -117,8 +106,6 @@ function createOrUpdateMarkers(provinces) {
   });
 }
 
-// เก็บผลล่าสุดไว้เรียก createOrUpdateMarkers() ใหม่ตอนเปลี่ยนจังหวัด (ดู watch ข้างล่าง) โดยไม่ต้อง fetch ใหม่
-// ข้อมูล 20 จังหวัดเหมือนเดิม เปลี่ยนแค่ว่าจะไฮไลต์ชื่อของจังหวัดไหน
 let lastOverviewProvinces = [];
 
 async function loadOverview() {
@@ -140,12 +127,6 @@ async function loadOverview() {
   }
 }
 
-// แก้บั๊กแผนที่เลื่อนไปผิดตำแหน่งตอนฝังในหน้านี้ (หน้า /map เดิมไม่เป็น เพราะไม่มีอะไรอื่นทำให้ layout ขยับ)
-// Leaflet วัดขนาดแผนที่ตอน mount ครั้งแรก ซึ่ง DOM อาจยังไม่นิ่ง ฟอนต์ "Prompt"/"Noto Sans Thai" โหลดช้ากว่า
-// ความกว้างการ์ดเลยขยับนิดหน่อยหลัง mount พอค่าเพี้ยนนิดเดียว `maxBoundsViscosity: 1.0` ก็จะรั้งไปผิดที่เลย
-// จึงต้องเรียก invalidateSize() ใหม่หลัง layout นิ่งแล้ว ไม่ใช่แค่ครั้งเดียวตอน mount
-// และใช้ fitBounds() ตามขอบเขตจริงของ isaanBoundaryGeoJson แทนค่า ISAAN_CENTER/ISAAN_ZOOM ตายตัว
-// เพราะการ์ดในหน้านี้แคบและเตี้ยกว่าหน้า /map เดิม ค่าตายตัวจะไม่พอดีทุกสัดส่วน
 function fitBoundaryView() {
   if (!mapInstance || !boundaryLayer) return;
   mapInstance.fitBounds(boundaryLayer.getBounds(), { padding: [14, 14] });
@@ -153,8 +134,7 @@ function fitBoundaryView() {
 
 function resyncMapSize() {
   mapInstance?.invalidateSize();
-  // ถ้ากำลังดูจังหวัดเดียวอยู่ ต้อง fit ตามขอบเขตจังหวัดนั้นต่อ ไม่ใช่รีเซ็ตกลับไปทั้งภาค
-  // ทุกครั้งที่ resize หรือฟอนต์โหลดเสร็จ ไม่งั้นผู้ใช้จะโดนซูมออกเองโดยไม่ได้กด
+  
   if (focusedProvince.value) {
     const target = boundaryLayerBySlug.get(focusedProvince.value);
     if (target) mapInstance.fitBounds(target.getBounds(), { padding: [40, 40] });
@@ -190,14 +170,10 @@ onMounted(() => {
   }).addTo(mapInstance);
   loadOverview();
 
-  // เรียกหลายจังหวะ: ทันที, เฟรมถัดไปหลังเบราว์เซอร์วาด, และหลังฟอนต์โหลดเสร็จ (document.fonts.ready)
-  // ครอบคลุมทุกช่วงที่ขนาดการ์ดอาจขยับหลัง mount
   resyncMapSize();
   requestAnimationFrame(resyncMapSize);
   if (document.fonts?.ready) document.fonts.ready.then(resyncMapSize);
 
-  // กล่องแผนที่เปลี่ยนขนาดได้อีกหลัง mount (หมุนจอ ปรับขนาดหน้าต่าง)
-  // ดูแค่ window resize ไม่พอ เพราะการ์ดอยู่ในคอลัมน์ที่กว้างแคบตาม breakpoint ของ .layout
   if (window.ResizeObserver) {
     resizeObserver = new ResizeObserver(resyncMapSize);
     resizeObserver.observe(mapEl.value);
@@ -225,9 +201,7 @@ onUnmounted(() => {
 // SHOW_EXTRA_CARDS = false ซ่อนการ์ดทั้งหมด, SAMPLE_EXTRA_CARDS_DATA = true ใช้ข้อมูลตัวอย่างแทน API
 const SHOW_EXTRA_CARDS = true;
 const SAMPLE_EXTRA_CARDS_DATA = false;
-// SHOW_UPDATED_LABEL = true แสดงป้าย "อัปเดต ... น." บนการ์ด PM2.5 ตอนนี้
-// เคยปิดไว้ก่อนนำเสนอ (2026-10-20) แล้วเปิดกลับตามที่ผู้ใช้ขอ (2026-11-05) ให้เห็นว่า "ตอนนี้" หมายถึงเวลาไหน
-// เพราะบางครั้ง Air4Thai ก็รายงานช้า
+// SHOW_UPDATED_LABEL = true แสดงป้าย "อัปเดต ... น." บนการ์ด PM2.5 ตอนนี้ ให้รู้ว่า "ตอนนี้" คือเวลาไหน
 const SHOW_UPDATED_LABEL = true;
 // SHOW_CHART_LEGEND = false ซ่อน legend (จุด PM2.5/เส้น 37.5) และคำอธิบายใต้กราฟรายชั่วโมง
 const SHOW_CHART_LEGEND = false;
@@ -276,28 +250,58 @@ const errorMessage = ref("");
 const current = ref({ pm25: "-", datetime_th: "-", status: "" });
 const currentWeather = ref({ temp_c: null, humidity_pct: null, wind_speed_kmh: null });
 const dailySummary = ref({ daily_avg_pm25: null, explanation: "", generated_at_th: null });
+// สรุปวันนี้ฉบับ Local LLM ไว้เทียบกับฉบับหลัก (null = backend ปิดการเทียบ)
+const dailySummaryLocal = ref(null);
+// false = ซ่อนฉบับ Typhoon เหลือแต่ฉบับหลัก (backend ยังสร้างและเก็บต่อ) true = แสดงปุ่มสลับ
+const SHOW_LOCAL_SUMMARY = false;
+const localSummaryShown = computed(() => (SHOW_LOCAL_SUMMARY ? dailySummaryLocal.value : null));
+// ปุ่มสลับดูสรุปทีละแหล่ง จำค่าที่เลือกไว้ใน localStorage (โหมดส่วนตัวอาจใช้ไม่ได้ จึงครอบ try ไว้)
+const SUMMARY_SOURCE_KEY = "pm25.summarySource";
+const SUMMARY_SOURCES = [
+  { id: "gemini", label: "Gemini" },
+  { id: "local", label: "Typhoon" },
+];
+const summarySource = ref((() => {
+  try {
+    return localStorage.getItem(SUMMARY_SOURCE_KEY) === "local" ? "local" : "gemini";
+  } catch {
+    return "gemini";
+  }
+})());
+function setSummarySource(id) {
+  summarySource.value = id;
+  try {
+    localStorage.setItem(SUMMARY_SOURCE_KEY, id);
+  } catch {
+    /* เก็บไม่ได้ก็แค่ไม่จำ */
+  }
+}
 const forecast = ref([]);
 // เส้นเวลา 49 จุด (ย้อนหลัง 24 ชม. + ตอนนี้ + พยากรณ์ 24 ชม.) จาก data.hourly_timeline ใช้กับกราฟรายชั่วโมง
 const hourlyTimeline = ref([]);
+// ชั่วโมงที่ฝุ่นต่ำที่สุด (06:00-20:00) คำนวณที่ backend ด้วย find_best_time() ใน app.py ไม่คำนวณซ้ำที่หน้าเว็บ
+const bestTime = ref(null);
 const chartEl = ref(null);
 const weatherScrollEl = ref(null);
 const highPollutionRisk = ref(false);
 const riskGroup = ref("ทั่วไป");
 const fallbackHorizons = ref([]);
-// ใกล้ถึงช่วงเสี่ยงแล้ว และแนวโน้มฝุ่นจะดีขึ้น ใช้คู่กับ highPollutionRisk ข้างบน
-// (เป็น state ของหน้านี้เอง ไม่ได้อ่านจาก notificationState แบบกระดิ่งใน AppHeader.vue)
+// สถานะเตือนของหน้านี้เอง (จาก /api/forecast) ไม่ได้อ่านจาก notificationState แบบกระดิ่งใน AppHeader.vue
 const riskImminent = ref(false);
 const minRiskHorizon = ref(null);
 const minRiskHorizonPm25 = ref(null);
 const minRiskHorizonDisplayTime = ref(null);
-// คำเตือนฝุ่นสูงแบบรวม แทนแบนเนอร์ riskImminent กับ highPollutionRisk ที่เคยขึ้นคู่กัน
+// คำเตือนฝุ่นสูงแบบรวม (บอกว่าใครควรระวัง ตั้งแต่เมื่อไหร่ถึงเมื่อไหร่)
 const riskAlert = ref(null);
+// horizon ที่เกินระดับปลอดภัยของกลุ่มผู้ใช้ (risk_horizons จาก /api/forecast)
+const riskHorizonSet = ref(new Set());
 const trendDirection = ref(null);
 const trendPeriod = ref(null);
+const trendDay = ref(null);
+const trendAtRisk = ref(false);
 // สถานะข้อมูลที่ใช้พยากรณ์ (data_quality จาก /api/forecast) target_stale = ค่าล่าสุดของจังหวัดนี้เก่ากว่า 6 ชม.
 const dataQuality = ref({ target_stale: false, target_age_hours: 0 });
-// รวม banner คุณภาพข้อมูล (target_stale/input_imputed/stale_cache-climatology/fallbackHorizons) เป็นอันเดียว
-// แสดงอันดับแรกที่เป็นจริงเป็นหลัก พับที่เหลือไว้หลังปุ่มขยาย ปิดใหม่ทุกครั้งที่โหลดพยากรณ์ใหม่ (loadForecast)
+// เปิด/ปิดรายการที่พับไว้ใน banner คุณภาพข้อมูล (ดู dataQualityIssues) ปิดใหม่ทุกครั้งที่ loadForecast
 const dataQualityOpen = ref(false);
 const provinceInfo = ref({ th: "", en: "", is_zero_shot: false });
 const riskScoreConfig = ref(null);
@@ -305,7 +309,7 @@ const riskScoreConfig = ref(null);
 const adviceConfig = ref(null);
 
 const pickerOpen = ref(false);
-// index ของแท่งที่แตะในกราฟ (null = ยังไม่เลือก)
+// index ของช่องที่เลือกในแถบรายชั่วโมง (null = ยังไม่เลือก)
 const selectedIdx = ref(null);
 
 // statusClass/severityVar/PM25_LEVELS อยู่ใน pm25Levels.js (ใช้ร่วมกับ MapView.vue)
@@ -319,17 +323,13 @@ function bodyClassFor(status) {
   return "aqi-bad";
 }
 
-// ไอคอนหน้าคน (ชุด Lucide เหมือนทั้งการ์ด) ไล่จากยิ้มกว้างไปหน้าบึ้งตามความรุนแรง
+// ไอคอนหน้าคนตามระดับฝุ่น ไล่จากยิ้มกว้างไปหน้าบึ้ง
 function moodIconFor(status) {
   if (status === "ดีมาก") return Laugh;
   if (status === "ดี") return Smile;
   if (status === "ปานกลาง") return Meh;
   if (status === "เริ่มมีผลกระทบต่อสุขภาพ") return Frown;
   return Angry;
-}
-
-function barColor(pm25) {
-  return `var(${severityVar(pm25)})`;
 }
 
 function activityIconFor(level) {
@@ -402,7 +402,7 @@ function drawWeatherChart(pts) {
     svg.appendChild(pastBand);
 
     // ป้าย "ข้อมูลย้อนหลัง" มี 2 ที่ ที่หนึ่งชิดขอบซ้ายสุด (เห็นตอนเลื่อนไปสุดทางซ้าย) อีกที่ชิดเส้น "ตอนนี้"
-    // (ซึ่งเป็นตำแหน่งที่กราฟเลื่อนไปแสดงตอนเริ่ม) เดิมมีแค่ที่ขอบซ้าย ถ้าช่วงย้อนหลังยาวจะมองไม่เห็นป้ายเลย
+    // (ตำแหน่งที่กราฟเลื่อนไปแสดงตอนเริ่ม) ถ้ามีแค่ที่ขอบซ้าย ช่วงย้อนหลังยาวจะมองไม่เห็นป้ายเลย
     const pastLabel = document.createElementNS(ns, "text");
     pastLabel.setAttribute("x", padding.left + 6);
     pastLabel.setAttribute("y", padding.top + 12);
@@ -448,23 +448,7 @@ function drawWeatherChart(pts) {
     svg.appendChild(label);
   });
 
-  // เส้นโค้ง (Catmull-Rom แปลงเป็น cubic Bezier) แทนเส้นตรง ตอนค่าแกว่งน้อย (เช่น 15-20 µg/m³)
-  // เส้นตรงจะดูหักๆ เส้นโค้งดูเนียนกว่า
-  function smoothPathD(runPoints) {
-    if (runPoints.length < 2) return "";
-    let d = `M${runPoints[0].x},${runPoints[0].y} `;
-    for (let i = 0; i < runPoints.length - 1; i++) {
-      const p0 = runPoints[i - 1] || runPoints[i];
-      const p1 = runPoints[i];
-      const p2 = runPoints[i + 1];
-      const p3 = runPoints[i + 2] || p2;
-      const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
-      const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
-      d += `C${c1x},${c1y} ${c2x},${c2y} ${p2.x},${p2.y} `;
-    }
-    return d.trim();
-  }
-
+  // เส้นโค้งใช้ smoothPathD() จาก chartPath.js (ใช้ร่วมกับหน้าย้อนหลัง)
   // แบ่งจุดเป็นช่วงๆ ตัดตรงที่ไม่มีค่า เพราะบางจุดอาจเป็น null
   function toRuns(key, yFn) {
     const runs = []; let current = [];
@@ -481,7 +465,7 @@ function drawWeatherChart(pts) {
     const runs = toRuns(key, yFn);
     const baseY = padding.top + plotH; // เส้นล่างสุดของพื้นที่กราฟ ใช้ปิดรูปแรเงาใต้เส้น
 
-    // ไล่สีใต้เส้น (ทึบที่เส้น จางลงที่ฐาน) ให้กราฟดูมีน้ำหนัก ไม่โล่งเกินไป
+    // ไล่สีใต้เส้น ทึบที่เส้น จางลงที่ฐาน
     const gradient = document.createElementNS(ns, "linearGradient");
     gradient.setAttribute("id", gradientId);
     gradient.setAttribute("x1", "0"); gradient.setAttribute("y1", "0");
@@ -516,21 +500,31 @@ function drawWeatherChart(pts) {
     });
 
     // จุดกลมบนเส้นทุกชั่วโมงที่มีค่า จุด "ตอนนี้" และจุดที่เลือกจะใหญ่กว่าจุดอื่น
+    // จุดของชั่วโมงที่ฝุ่นต่ำสุด (ป้าย "ต่ำสุด" ในแถบ) เป็นสีเขียว ขอบสีพื้นการ์ดให้แยกจากเส้นสีส้ม
     pts.forEach((p, i) => {
       const v = p[key];
       if (v == null) return;
+      const isLowest = i === lowestIdx.value;
+      // ช่วงเสี่ยงเป็นสีแดง (--danger) ไม่ใช่ส้ม เพราะเส้นกราฟเป็นสีส้มอยู่แล้ว ถ้าชั่วโมงเดียวกันเป็นทั้งต่ำสุดและเสี่ยง
+      // (ทั้งวันเสี่ยงหมด) ให้สีเสี่ยงชนะ เรื่องความปลอดภัยสำคัญกว่า ป้ายใต้ช่องยังขึ้นทั้งคู่
+      const isRisk = riskIdxSet.value.has(i);
+      const marked = isLowest || isRisk;
       const circle = document.createElementNS(ns, "circle");
       circle.setAttribute("cx", xFor(i));
       circle.setAttribute("cy", yFn(v));
-      circle.setAttribute("r", p.is_now || i === selectedIdx.value ? "4" : "2.5");
-      circle.setAttribute("fill", color);
+      circle.setAttribute("r", marked || p.is_now || i === selectedIdx.value ? "4" : "2.5");
+      circle.setAttribute("fill", isRisk ? "var(--danger)" : isLowest ? "var(--lowest)" : color);
+      if (marked) {
+        circle.setAttribute("stroke", "var(--card)");
+        circle.setAttribute("stroke-width", "1.5");
+      }
       svg.appendChild(circle);
     });
   }
   drawPath("pm25", yPm, "var(--w-pm25)", "pm25-area-gradient");
 }
 
-// เลื่อนแถวการ์ดและกราฟให้ "ตอนนี้" ชิดซ้าย (แบบเดิมก่อนมีข้อมูลย้อนหลัง อยากดูย้อนหลังก็เลื่อนเอง)
+// เลื่อนแถวการ์ดและกราฟให้ "ตอนนี้" ชิดซ้าย อยากดูย้อนหลังก็เลื่อนเอง
 function scrollToNow() {
   const el = weatherScrollEl.value;
   const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);
@@ -548,25 +542,23 @@ const dailyAvgDisplay = computed(() => {
 const dailyTextDisplay = computed(() =>
   SAMPLE_EXTRA_CARDS_DATA ? SAMPLE_DAILY.text : dailySummary.value.explanation || t("กำลังเตรียมข้อมูลสำหรับวันนี้")
 );
-// horizon (1..24) -> เวลาของจุดนั้นใน forecast[] ใช้ display_time (ตรงกับที่เว็บ OpenAQ แสดง
-// ดู OPENAQ_DISPLAY_LABEL_SHIFT_H ใน app.py) ไม่ใช่ time ดิบที่ backend ใช้คำนวณ
+// horizon (1..24) -> display_time ของจุดนั้น (เวลาที่ผู้ใช้เห็น ไม่ใช่ time ดิบ ดู OPENAQ_DISPLAY_LABEL_SHIFT_H ใน app.py)
 const fallbackTimesText = computed(() =>
   fallbackHorizons.value.map((h) => forecast.value[h - 1]?.display_time).filter(Boolean).join(", ")
 );
 
 // คำเตือนฝุ่นสูง ใช้ builder เดียวกับกระดิ่งใน AppHeader.vue (notifications.js) ข้อความจึงตรงกัน
 const riskAlertText = computed(() => (riskAlert.value ? buildRiskAlert(riskAlert.value, riskGroup.value) : null));
-const improvingTrendMessage = computed(() => buildImprovingTrendMessage(trendPeriod.value));
+const improvingTrendMessage = computed(() => buildImprovingTrendMessage(trendPeriod.value, trendDay.value, trendAtRisk.value));
 
-// รายการ "ข้อควรทราบเรื่องคุณภาพข้อมูล" เรียงตามลำดับความสำคัญที่ตกลงกันไว้: สถานีขัดข้อง > ใช้ค่าประมาณ >
-// ข้อมูลสำรอง (stale_cache/climatology) > ชั่วโมงที่ใช้ค่าคงที่ (fallbackHorizons) เนื้อหาข้อความเดิมของแต่ละ
-// รายการคงไว้ครบ ไม่ตัดทิ้ง — แค่เปลี่ยนจาก banner แยก 4 กล่อง เป็นรายการเดียวที่พับได้
+// รายการ "ข้อควรทราบเรื่องคุณภาพข้อมูล" เรียงตามความสำคัญ: สถานีขัดข้อง > ใช้ค่าประมาณ >
+// ข้อมูลสำรอง (stale_cache/climatology) > ชั่วโมงที่ใช้ค่าคงที่ (fallbackHorizons) แสดงเป็นรายการเดียวที่พับได้
 const dataQualityIssues = computed(() => {
   const issues = [];
   if (dataQuality.value.target_stale) {
     issues.push({
       key: "target_stale",
-      severity: "alert", // สถานีขัดข้อง = ยังเตือนแบบ alert ได้เมื่อเป็นรายการหลักที่แสดง
+      severity: "alert", // ใช้ role="alert" เมื่อเป็นรายการหลัก
       icon: TriangleAlert,
       text: t(
         'ข้อมูลล่าสุดของสถานีตรวจวัดในจังหวัดนี้เก่ากว่า {n} ชั่วโมง (สถานีอาจขัดข้อง) ค่าที่แสดงอาจไม่ตรงกับสถานการณ์ปัจจุบัน',
@@ -615,21 +607,17 @@ const dataQualityPrimary = computed(() => dataQualityIssues.value[0] || null);
 const dataQualityExtra = computed(() => dataQualityIssues.value.slice(1));
 
 const markerPct = computed(() => scaleMarkerPct(current.value.pm25));
-// เลือกแถวจาก current.status ที่อัปเดตทุก 2 นาที (refreshCurrentPm25 โดยไม่โหลด /api/forecast ใหม่)
-// เลยรับทั้งตารางมา แทนรายการที่เลือกไว้แล้ว null = backend เก่าไม่มี advice_config ไม่ต้องแสดงการ์ด
+// เลือกแถวจาก current.status ซึ่งรีเฟรชทุก 2 นาทีโดยไม่โหลด /api/forecast ใหม่ จึงรับทั้งตารางมา
+// null = ไม่มี advice_config ไม่ต้องแสดงการ์ด
 const adviceIds = computed(() => adviceConfig.value?.[current.value.status] ?? null);
 const updatedLabel = computed(() =>
   current.value.datetime_th && current.value.datetime_th !== "-" ? formatCardTime(current.value.datetime_th) : ""
 );
 const activeLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === current.value.status));
 
-// ช่วงที่อากาศดีที่สุด (ค่าเดียว ไม่ใช่ 3 อันดับ) กรองเฉพาะ 06:00-20:00 ก่อนเรียง
-// ถ้าไม่มีเลยใช้ทั้งหมด
 const topBestTime = computed(() => {
   if (SAMPLE_EXTRA_CARDS_DATA) return SAMPLE_BEST_TIMES[0] ?? null;
-  const activeHours = forecast.value.filter((f) => f.display_hour_thai >= 6 && f.display_hour_thai <= 20);
-  const pool = activeHours.length > 0 ? activeHours : forecast.value;
-  return [...pool].sort((a, b) => a.pm25 - b.pm25)[0] ?? null;
+  return bestTime.value;
 });
 
 // Personalized Risk Score รวมค่าฝุ่นตอนนี้ กลุ่มเสี่ยง และกิจกรรมที่เลือกบนหน้าเว็บ เป็นคะแนนเดียว 0-100
@@ -650,7 +638,7 @@ const currentRiskAdvice = computed(() =>
 // เพราะ RISK_SCORE_BREAKPOINTS ใน app.py ตั้งไว้ตามขอบเดียวกัน
 const riskLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === currentRiskScore.value.level));
 
-// เหมือน topBestTimes แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
+// เหมือน topBestTime แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
 const bestActivityTimes = computed(() => {
   if (SAMPLE_EXTRA_CARDS_DATA) return (SAMPLE_RISK_TABLE[riskScoreState.activity] ?? SAMPLE_RISK_TABLE["ปานกลาง"]).times;
   if (!riskScoreConfig.value) return [];
@@ -665,11 +653,73 @@ const bestActivityTimes = computed(() => {
     .slice(0, 3);
 });
 
+// ตำแหน่งของ topBestTime ในแถบรายชั่วโมง (หาเฉพาะหลัง "ตอนนี้" เพราะเวลาเดียวกันมีทั้งข้อมูลย้อนหลังและพยากรณ์)
+const lowestIdx = computed(() => {
+  if (!topBestTime.value) return -1;
+  const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);
+  return hourlyTimeline.value.findIndex((p, i) => i > nowIdx && p.time === topBestTime.value.display_time);
+});
+// ช่องในแถบรายชั่วโมงที่เกินเกณฑ์ของกลุ่มผู้ใช้: ติดป้าย "เสี่ยง" และจุดบนกราฟเป็นสีแดง
+// ทำเครื่องหมายที่ช่องแทนการเปลี่ยนสีตัวเลข เพราะตัวเลขเดียวกันจะเสี่ยงหรือไม่ขึ้นกับกลุ่ม
+// ไม่นับจุดเติมช่องว่าง (is_gap_fill) ส่วน "ตอนนี้" นับเมื่อคำเตือนบอกว่าเกินอยู่แล้ว
+const riskIdxSet = computed(() => {
+  const set = new Set();
+  hourlyTimeline.value.forEach((p, i) => {
+    const forecastRisk = p.is_forecast && !p.is_gap_fill && riskHorizonSet.value.has(p.horizon);
+    if (forecastRisk || (p.is_now && riskAlert.value?.now)) set.add(i);
+  });
+  return set;
+});
+// ช่องแรกของพรุ่งนี้ในแถบรายชั่วโมง = จุดแรกหลัง "ตอนนี้" ที่ชั่วโมงวนกลับ (ผ่านเที่ยงคืน) -1 = ไม่มี
+// ใช้กับป้าย "พรุ่งนี้" ใต้ช่อง 00:00 และป้ายฝุ่นต่ำสุด ไม่ขึ้นกับนาฬิกาในเครื่องผู้ใช้
+const tomorrowStartIdx = computed(() => {
+  const tl = hourlyTimeline.value;
+  const start = tl.findIndex((p) => p.is_now);
+  if (start < 0) return -1;
+  return tl.findIndex((p, i) => i > start && p.hour_thai < tl[i - 1].hour_thai);
+});
+// ชั่วโมงต่ำสุดเป็นของพรุ่งนี้ไหม (พยากรณ์ 24 ชม. ข้างหน้า เปิดตอนบ่ายมักได้ชั่วโมงของพรุ่งนี้ ป้ายต้องบอก)
+const lowestIsTomorrow = computed(() => tomorrowStartIdx.value > 0 && lowestIdx.value >= tomorrowStartIdx.value);
+// ปุ่ม ⓘ หน้าป้ายฝุ่นต่ำสุด: เปิด/ปิดคำอธิบายเงื่อนไขบนมือถือ (คอมใช้ hover)
+const lowestInfoOpen = ref(false);
+// แตะป้าย "ฝุ่นต่ำสุด" แล้วเลือกชั่วโมงนั้นและเลื่อนแถบไปให้อยู่กลางจอ
+function jumpToLowest() {
+  const i = lowestIdx.value;
+  if (i < 0) return;
+  selectedIdx.value = i;
+  const el = weatherScrollEl.value;
+  if (el) el.scrollTo({ left: Math.max(0, i * WEATHER_POINT_GAP - el.clientWidth / 2 + WEATHER_POINT_GAP), behavior: "smooth" });
+}
+
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน: เลื่อนลงมาที่การ์ดรายชั่วโมง
+// แล้วเลือกช่องแรกของช่วงเสี่ยงถัดไป ช่วงที่เป็นของพรุ่งนี้ต้องหาหลังช่อง 00:00 เพราะเวลาเดียวกันมีทั้งวันนี้ (อดีต) และพรุ่งนี้
+function jumpToLaterRisk() {
+  const el = weatherScrollEl.value;
+  if (!el) return;
+  el.closest(".card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const period = riskAlert.value?.later_periods?.[0];
+  if (!period) return;
+  const tl = hourlyTimeline.value;
+  const nowIdx = tl.findIndex((p) => p.is_now);
+  const from = period.start_tomorrow && tomorrowStartIdx.value > 0 ? tomorrowStartIdx.value : nowIdx + 1;
+  const i = tl.findIndex((p, idx) => idx >= from && p.time === period.start_display_time);
+  if (i < 0) return;
+  selectedIdx.value = i;
+  el.scrollTo({ left: Math.max(0, i * WEATHER_POINT_GAP - el.clientWidth / 2 + WEATHER_POINT_GAP), behavior: "smooth" });
+}
+
+// กดลิงก์จากกระดิ่ง: รอให้ข้อมูลของจังหวัดที่เลือกโหลดและการ์ดแสดงแล้วค่อยเลื่อน
+// (ถ้าอยู่หน้านี้และจังหวัดตรงกันอยู่แล้วเลื่อนได้ทันที ไม่งั้น onContentEntered() จัดการ)
+function handleRiskJump() {
+  if (!riskJump.pending || state.value !== "content" || provinceInfo.value.en !== provinceState.selected) return;
+  riskJump.pending = false;
+  jumpToLaterRisk();
+}
+watch(() => riskJump.pending, handleRiskJump);
+
 const selectedPoint = computed(() => (selectedIdx.value == null ? null : hourlyTimeline.value[selectedIdx.value] || null));
 
-// อธิบายว่าทำไมโมเดลทายชั่วโมงนี้ได้ค่านี้ด้วย SHAP (ตามคอมเมนต์กรรมการที่อยากให้ Actual vs Predicted
-// มีปัจจัยจาก SHAP กำกับ) คำนวณเฉพาะชั่วโมงที่ผู้ใช้แตะเลือก ไม่ใช่ทั้ง 24 ชม. เพราะ SHAP คำนวณหนัก
-// (เหตุผลเดียวกับที่ NLG รายวันใช้แค่ชั่วโมงเดียว ดู REP_HORIZON_FOR_SHAP ใน app.py)
+// ปัจจัย SHAP ของชั่วโมงที่เลือก คำนวณทีละชั่วโมงเพราะ SHAP หนัก (เหตุผลเดียวกับ REP_HORIZON_FOR_SHAP ใน app.py)
 const shapLoading = ref(false);
 const shapResult = ref(null); // { model_used, horizon, factors } หรือ null = ยังไม่โหลดหรือไม่เกี่ยว
 const shapExpanded = ref(false); // false = แสดงแค่ SHAP_LIST_COLLAPSED_N ตัวแรก, true = แสดงทั้งหมดที่ backend ส่งมา
@@ -706,9 +756,8 @@ watch(selectedPoint, (point) => {
   }
 });
 
-// แนวโน้มของชั่วโมงที่เลือกเทียบกับ "ตอนนี้" ใช้ค่าที่ backend คิดมาแล้ว (คือ residual pm25_t+h - pm25_now
-// ของโมเดล ไม่ต้องคิดใหม่) ถ้าใกล้ 0 มากจนดูเป็น noise ไม่ต้องแสดง
-// และไม่แสดงกับจุดที่เติมช่องว่าง (is_gap_fill) เพราะผู้ใช้มองว่าควรถือเป็นข้อมูลย้อนหลัง ไม่ใช่พยากรณ์จริง
+// แนวโน้มของชั่วโมงที่เลือก: เทียบค่าพยากรณ์กับค่าบนการ์ด "ตอนนี้" ต่างไม่ถึง 0.5 ถือว่าใกล้เคียง
+// ไม่แสดงกับจุดเติมช่องว่าง (is_gap_fill) เพราะถือเป็นข้อมูลย้อนหลัง
 const trendInfo = computed(() => {
   if (!selectedPoint.value?.is_forecast || selectedPoint.value?.is_gap_fill || current.value.pm25 === "-") return null;
   const diff = selectedPoint.value.pm25 - current.value.pm25;
@@ -726,10 +775,11 @@ async function loadForecast() {
     current.value = data.current;
     currentWeather.value = data.current_weather || {};
     dailySummary.value = data.daily_summary || {};
+    dailySummaryLocal.value = data.daily_summary_local || null;
     forecast.value = data.forecast;
+    bestTime.value = data.best_time ?? null;
     hourlyTimeline.value = data.hourly_timeline || [];
-    // เลือกจุด "ตอนนี้" ไว้ตั้งแต่แรก ไม่ปล่อยว่าง กราฟจะได้ไม่มีช่องโล่งรอให้ผู้ใช้กดก่อน
-    // ผู้ใช้ยังกดเลือกชั่วโมงอื่นได้ตามปกติ
+    // เลือกจุด "ตอนนี้" ไว้ตั้งแต่แรก การ์ดรายละเอียดจะไม่ว่างรอให้ผู้ใช้กด
     const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);
     selectedIdx.value = nowIdx >= 0 ? nowIdx : null;
     highPollutionRisk.value = data.high_pollution_risk;
@@ -740,8 +790,11 @@ async function loadForecast() {
     minRiskHorizonPm25.value = data.min_risk_horizon_pm25 ?? null;
     minRiskHorizonDisplayTime.value = data.min_risk_horizon_display_time ?? null;
     riskAlert.value = data.risk_alert ?? null;
+    riskHorizonSet.value = new Set(data.risk_horizons || []);
     trendDirection.value = data.trend_direction ?? null;
     trendPeriod.value = data.trend_period ?? null;
+    trendDay.value = data.trend_day ?? null;
+    trendAtRisk.value = data.trend_at_risk ?? false;
     dataQuality.value = data.data_quality || { target_stale: false, target_age_hours: 0 };
     provinceInfo.value = data.province || { th: "", en: "", is_zero_shot: false };
     riskScoreConfig.value = data.risk_score_config || null;
@@ -755,13 +808,13 @@ async function loadForecast() {
 }
 
 // วาดกราฟหรือเลื่อนไปที่ "ตอนนี้" ได้ก็ต่อเมื่อ DOM ของการ์ดมีแล้ว (chartEl/weatherScrollEl อยู่ใน .layout)
-// เดิมเรียกหลัง nextTick() ทันทีที่ state เป็น "content" ก็ใช้ได้ เพราะ DOM มาใน tick เดียวกัน
-// แต่ตอนนี้ .layout อยู่ใน <Transition mode="out-in"> ซึ่งรอ skeleton/error ออกไปก่อนค่อยใส่เนื้อหา (ช้ากว่า 1 tick)
-// nextTick() เลยเร็วเกินไป (chartEl ยังเป็น null) ต้องรอ event "after-enter" ของ Transition แทน
+// .layout อยู่ใน <Transition mode="out-in"> ซึ่งรอ skeleton/error ออกไปก่อนค่อยใส่เนื้อหา (ช้ากว่า 1 tick)
+// nextTick() จึงเร็วเกินไป (chartEl ยังเป็น null) ต้องรอ event "after-enter" ของ Transition แทน
 function onContentEntered() {
   if (state.value === "content") {
     drawWeatherChart(hourlyTimeline.value);
     scrollToNow();
+    handleRiskJump();
   }
 }
 
@@ -774,7 +827,7 @@ watch(() => provinceState.selected, (provinceEn) => {
   highlightProvinceOnMap(provinceEn);
 });
 
-// วาดกราฟใหม่ตอนเลือกหรือยกเลิกการ์ด จุดที่เลือกจะได้ใหญ่ขึ้นจริง (ไม่ใช่แค่ตอนโหลดครั้งแรก)
+// วาดกราฟใหม่เมื่อเลือกช่องอื่น ให้จุดที่เลือกขยายตาม
 watch(selectedIdx, () => drawWeatherChart(hourlyTimeline.value));
 // เปลี่ยนภาษา: ป้ายบนแผนที่ (ชื่อจังหวัด ป๊อปอัป) และในกราฟ (ตอนนี้ ข้อมูลย้อนหลัง) สร้างเป็น DOM เอง
 // ไม่ได้ผ่าน template ของ Vue จึงไม่อัปเดตเอง ต้องวาดใหม่
@@ -798,6 +851,9 @@ async function refreshCurrentPm25() {
   if (data && provinceState.selected === province) {
     current.value = { pm25: data.pm25, datetime_th: data.datetime_th, status: data.status };
   }
+  // หมุดแผนที่ตอนดูค่าปัจจุบันใช้ Air4Thai ชุดเดียวกับการ์ดนี้ รีเฟรชรอบเดียวกัน
+  // ไม่งั้นเปิดหน้าทิ้งไว้ การ์ดเปลี่ยนแต่หมุดค้างค่าตอนเปิดหน้า ตอนดูค่าพยากรณ์ (horizon > 0) ไม่ต้องรีเฟรช
+  if (overviewHorizon.value === 0 && markerByProvince.size > 0) loadOverview();
 }
 
 onMounted(() => {
@@ -819,12 +875,10 @@ defineExpose({ loadForecast });
           <span class="province-chip-name">{{ (isEn() ? provinceName(provinceState.list.find((p) => p.province_en === provinceInfo.en)) : provinceInfo.th) || provinceInfo.th || "..." }}</span>
           <ChevronDown :size="16" :stroke-width="2" aria-hidden="true" />
         </button>
-        <span class="page-title">{{ t('พยากรณ์ PM2.5') }}</span>
       </div>
 
-      <!-- ภาพรวมทั้งภาค (ย้ายมาจาก MapView.vue โหลดและแสดงแยกจากการ์ดพยากรณ์ข้างล่าง)
-           ตัดหัวข้อกับคำอธิบายออกตามที่ขอ เหลือแค่แผนที่กับ legend
-           ปุ่ม "ดูภาพรวมทั้งภาค" ย้ายไปลอยบนแผนที่ เพราะ card-head ที่เคยใส่ไว้ถูกตัดออกแล้ว -->
+      <!-- ภาพรวมทั้งภาค โหลดและแสดงแยกจากการ์ดพยากรณ์ข้างล่าง มีแค่แผนที่กับ legend
+           ปุ่ม "ดูภาพรวมทั้งภาค" ลอยอยู่บนแผนที่ -->
       <section class="card map-overview-card">
         <div v-if="overviewState === 'error'" class="card error-box" role="alert">
           <p>{{ overviewError || t('ไม่สามารถโหลดข้อมูลได้ ลองใหม่อีกครั้ง') }}</p>
@@ -891,11 +945,14 @@ defineExpose({ loadForecast });
             <div>
               <div class="banner-title">{{ riskAlertText.title }}</div>
               <div class="banner-text">{{ riskAlertText.sub }}</div>
+              <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="jumpToLaterRisk">
+                {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+              </button>
               <div class="banner-note">{{ t(RISK_ALERT_NOTE) }}</div>
             </div>
           </div>
 
-          <!-- รวม banner คุณภาพข้อมูล 4 กล่องเดิม (สถานีขัดข้อง/ใช้ค่าประมาณ/ข้อมูลสำรอง/ชั่วโมงคงที่) เป็นกล่องเดียว
+          <!-- banner คุณภาพข้อมูล (สถานีขัดข้อง/ใช้ค่าประมาณ/ข้อมูลสำรอง/ชั่วโมงคงที่) รวมเป็นกล่องเดียว
                แสดงรายการแรกที่เป็นจริงเป็นหลัก (เรียงตามความสำคัญใน dataQualityIssues) ที่เหลือพับไว้หลังปุ่มขยาย
                role="alert" เฉพาะตอนรายการหลักคือสถานีขัดข้อง (severity alert) ไม่งั้นใช้ role="status" -->
           <div
@@ -927,9 +984,9 @@ defineExpose({ loadForecast });
             </div>
           </div>
 
-          <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) — แสดงได้แม้มีคำเตือนฝุ่นสูงหรือ banner คุณภาพข้อมูลอยู่ด้วย ไม่ขัดกัน
-               วางไว้ท้ายสุดตามลำดับความสำคัญที่ตกลงกัน ให้รายการจบด้วยข่าวดีเมื่อมี ไม่ใช่คำเตือนค้างอยู่ -->
-          <div v-if="trendDirection === 'down'" class="banner banner-good">
+          <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) แสดงได้แม้มีคำเตือนฝุ่นสูงหรือ banner คุณภาพข้อมูลอยู่ด้วย ไม่ขัดกัน
+               วางไว้ท้ายสุด ให้รายการจบด้วยข่าวดีเมื่อมี -->
+          <div v-if="trendDirection === 'down'" class="banner" :class="trendAtRisk ? 'banner-info' : 'banner-good'">
             <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
             <div class="banner-text">{{ improvingTrendMessage }}</div>
           </div>
@@ -961,7 +1018,6 @@ defineExpose({ loadForecast });
               </div>
               <div class="scale-ends"><span>{{ t('ดีมาก') }}</span><span>{{ t('มีผลกระทบ') }}</span></div>
             </div>
-            <p class="hero-note">{{ t('ค่ารายชั่วโมงล่าสุด ไม่ใช่ค่าเฉลี่ย 24 ชม. แบบ AQI ทางการ') }}</p>
 
             <div v-if="currentWeather.temp_c != null" class="stat-tiles">
               <div class="stat-tile">
@@ -982,37 +1038,52 @@ defineExpose({ loadForecast });
             </div>
           </section>
 
-          <!-- คำแนะนำวันนี้ แทนประโยค hero-advice เดิมใต้ค่า PM2.5 -->
+          <!-- คำแนะนำวันนี้ ใต้ค่า PM2.5 -->
           <DailyAdviceCard v-if="adviceIds" :ids="adviceIds" :risk-group="riskGroup" />
-
-          <!-- ช่วงเวลาที่ฝุ่นต่ำที่สุด -->
-          <section v-if="SHOW_EXTRA_CARDS" class="card">
-            <div class="card-head">
-              <h2>{{ t('ช่วงเวลาที่ฝุ่นต่ำที่สุด') }}</h2>
-              <span class="card-head-sub">{{ t('24 ชม. ข้างหน้า') }}</span>
-            </div>
-            <div v-if="topBestTime" class="best-single">
-              <span class="best-single-time">{{ clock(topBestTime.display_time) }}</span>
-              <span class="best-pm">
-                <span class="dot" :style="{ background: barColor(topBestTime.pm25) }"></span>{{ topBestTime.pm25 }}
-                <span class="best-unit">µg/m³</span>
-              </span>
-            </div>
-          </section>
 
           <!-- สรุปวันนี้ -->
           <section v-if="SHOW_EXTRA_CARDS" class="card">
-            <div class="summary-eyebrow">
-              <Sparkles :size="18" :stroke-width="2" aria-hidden="true" />
-              <!-- เวลาที่สร้างสรุปจริงจาก backend ยังไม่มีสรุปหรือไม่รู้เวลาก็ไม่ใส่เวลา -->
-              <span v-if="dailySummary.generated_at_th">{{ t('สรุปวันนี้ · อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
-              <span v-else>{{ t('สรุปวันนี้') }}</span>
+            <!-- แถวหัวการ์ด: ชื่อการ์ดชิดซ้าย ปุ่มสลับแหล่งสรุปชิดขวา (แสดงเมื่อ localSummaryShown มีค่า) -->
+            <div class="summary-head">
+              <div class="summary-eyebrow">
+                <Sparkles :size="18" :stroke-width="2" aria-hidden="true" />
+                <!-- เวลาที่สร้างสรุปจริงจาก backend ยังไม่มีสรุปหรือไม่รู้เวลาก็ไม่ใส่เวลา -->
+                <span v-if="dailySummary.generated_at_th && !localSummaryShown">{{ t('สรุปวันนี้ · อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
+                <span v-else>{{ t('สรุปวันนี้') }}</span>
+              </div>
+              <div v-if="localSummaryShown" class="summary-switch" role="group" :aria-label="t('แหล่งที่สร้างสรุป')">
+                <button
+                  v-for="s in SUMMARY_SOURCES"
+                  :key="s.id"
+                  type="button"
+                  :aria-pressed="summarySource === s.id"
+                  @click="setSummarySource(s.id)"
+                >{{ s.label }}</button>
+              </div>
             </div>
             <div class="summary-value">
               {{ dailyAvgDisplay }}<span class="summary-unit"> {{ t('µg/m³ ค่าเฉลี่ยพยากรณ์ 24 ชม.') }}</span>
             </div>
-            <p class="summary-text">{{ dailyTextDisplay }}</p>
-            <!-- สรุปรายวันสร้างโดย Gemini เป็นภาษาไทยอย่างเดียว (การแปลรอบนี้ทำแค่ UI) -->
+            <!-- ข้อความของแหล่งที่เลือก ใต้ค่าเฉลี่ยบอกเวลาสร้าง และป้ายถ้าเป็นข้อความสำรอง -->
+            <template v-if="localSummaryShown">
+              <div v-if="summarySource === 'gemini'" class="summary-source">
+                <div class="summary-source-label">
+                  <span v-if="dailySummary.generated_at_th">{{ t('อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
+                  <span v-if="dailySummary.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
+                </div>
+                <p class="summary-text">{{ dailyTextDisplay }}</p>
+              </div>
+              <div v-else class="summary-source">
+                <div class="summary-source-label">
+                  <span>{{ t('ประมวลผลบนเครื่อง') }}</span>
+                  <span v-if="dailySummaryLocal.generated_at_th">{{ t('อัปเดต {time}', { time: clock(dailySummaryLocal.generated_at_th) }) }}</span>
+                  <span v-if="dailySummaryLocal.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
+                </div>
+                <p class="summary-text">{{ dailySummaryLocal.generated_at_th ? dailySummaryLocal.explanation : t('กำลังเตรียมข้อมูลสำหรับวันนี้') }}</p>
+              </div>
+            </template>
+            <p v-else class="summary-text">{{ dailyTextDisplay }}</p>
+            <!-- สรุปรายวันสร้างเป็นภาษาไทยอย่างเดียว การแปลภาษามีแค่ส่วน UI -->
             <p v-if="isEn()" class="disclaimer-text">Daily summary is available in Thai only.</p>
             <!-- ข้อความเตือนทางการแพทย์ แยกจากเนื้อหาสรุปด้วยเส้นคั่นกับไอคอน ให้อ่านออกชัดว่าเป็นหมายเหตุ
                  แต่ไม่จางจนมองข้าม และไม่เด่นแข่งกับข้อความสรุป -->
@@ -1027,9 +1098,36 @@ defineExpose({ loadForecast });
           <!-- พยากรณ์อากาศรายชั่วโมง: การ์ดกับกราฟเส้น เลื่อนดูได้ทั้งย้อนหลัง 24 ชม. และล่วงหน้า 24 ชม. -->
           <section class="card chart-card">
             <div class="card-head chart-head">
-              <div>
-                <h2>{{ t('พยากรณ์รายชั่วโมง') }}</h2>
-              </div>
+              <h2>{{ t('พยากรณ์รายชั่วโมง') }}</h2>
+              <!-- ช่วงที่ฝุ่นต่ำที่สุดใน 24 ชม. ข้างหน้า อยู่ในแถวหัวการ์ดชิดขวา
+                   แตะแล้วเลื่อนแถบไปที่ชั่วโมงนั้น จอแคบตกลงไปบรรทัดใต้หัวข้อ -->
+              <!-- ปุ่ม ⓘ หน้าป้าย บอกเงื่อนไข 06:00-20:00 (ช่องกลางคืนข้างๆ อาจต่ำกว่าแต่ไม่ได้ถูกนับ)
+                   คอม: ชี้เมาส์หรือโฟกัสด้วยคีย์บอร์ด มือถือ: แตะเปิด/ปิด แตะที่อื่นแล้วปิด (blur) -->
+              <span v-if="lowestIdx >= 0" class="lowest-chip-wrap">
+                <button
+                  type="button"
+                  class="lowest-info-btn"
+                  :aria-label="t('เฉพาะช่วง 06:00–20:00 น.')"
+                  :aria-expanded="lowestInfoOpen"
+                  aria-describedby="lowest-chip-tip"
+                  @click="lowestInfoOpen = !lowestInfoOpen"
+                  @blur="lowestInfoOpen = false"
+                >
+                  <Info :size="16" :stroke-width="2" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  class="lowest-chip"
+                  :aria-label="t('ฝุ่นต่ำสุด {time} · {pm} µg/m³', { time: (lowestIsTomorrow ? t('พรุ่งนี้') + ' ' : '') + clock(topBestTime.display_time), pm: topBestTime.pm25 })"
+                  @click="jumpToLowest"
+                >
+                  <span class="lowest-chip-dot"></span>
+                  <span class="lowest-chip-label">{{ t('ฝุ่นต่ำสุด') }}</span>
+                  <span class="lowest-chip-value"><span v-if="lowestIsTomorrow" class="lowest-chip-day">{{ t('พรุ่งนี้') }}</span>{{ clock(topBestTime.display_time) }}</span>
+                  <ChevronRight :size="16" :stroke-width="2.2" aria-hidden="true" />
+                </button>
+                <span id="lowest-chip-tip" role="tooltip" class="lowest-chip-tip" :class="{ open: lowestInfoOpen }">{{ t('เฉพาะช่วง 06:00–20:00 น.') }}</span>
+              </span>
             </div>
             <div class="weather-scroll" ref="weatherScrollEl">
               <div class="weather-inner" :style="{ width: (hourlyTimeline.length * WEATHER_POINT_GAP + 32) + 'px' }">
@@ -1052,6 +1150,9 @@ defineExpose({ loadForecast });
                     <span class="hour-card-time">{{ point.is_now ? t("ตอนนี้") : point.time }}</span>
                     <component :is="weatherIconFor(point.weather_code)" :size="20" :stroke-width="1.8" class="hour-card-icon" />
                     <span class="hour-card-pm25">{{ point.pm25 ?? "-" }}</span>
+                    <span v-if="i === lowestIdx" class="hour-card-lowest-tag">{{ t('ต่ำสุด') }}</span>
+                    <span v-if="riskIdxSet.has(i)" class="hour-card-risk-tag">{{ t('เสี่ยง') }}</span>
+                    <span v-if="i === tomorrowStartIdx" class="hour-card-day-tag">{{ t('พรุ่งนี้') }}</span>
                   </button>
                 </div>
                 <svg ref="chartEl" class="weather-chart-svg"></svg>
@@ -1219,6 +1320,9 @@ defineExpose({ loadForecast });
   /* สีในกราฟรายชั่วโมง: w-pm25 คือเส้นกราฟ, w-icon คือสีไอคอนอากาศบนการ์ด */
   --w-icon: #3b82f6;
   --w-pm25: #f97316;
+  /* สีเขียวของ "ฝุ่นต่ำสุด" ใช้ชุดเดียวทั้งป้ายหัวการ์ด ป้ายใต้ช่อง และจุดบนกราฟ
+     เข้มพอให้อ่านเป็นตัวหนังสือบนพื้นขาวได้ (--good สว่างจนแสบตา) */
+  --lowest: #15803d;
 
   --hero-bg: #faefc1;
   --hero-ink: #4f3b00;
@@ -1231,6 +1335,7 @@ defineExpose({ loadForecast });
 
   :root[data-theme="dark"] .forecast-page {
     --chip-bg: rgba(255, 255, 255, 0.09);
+    --lowest: #4ade80;
   }
 
 
@@ -1391,7 +1496,6 @@ defineExpose({ loadForecast });
 }
 .scale-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
 
-.hero-note { margin: -6px 0 0; font-size: 0.75rem; color: var(--muted); }
 
 .stat-tiles { display: flex; gap: 8px; padding-top: 4px; }
 .stat-tile {
@@ -1438,15 +1542,6 @@ defineExpose({ loadForecast });
 .best-time { flex: 1; font-size: 1.05rem; font-weight: 600; }
 .best-pm { display: inline-flex; align-items: center; font-size: 0.95rem; }
 .best-unit { color: var(--muted); font-size: 0.8rem; margin-left: 4px; }
-.best-single {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 0 2px;
-  margin-top: 4px;
-  border-top: 1px solid var(--line);
-}
-.best-single-time { font-size: 1.3rem; font-weight: 700; }
 
 /* กราฟพยากรณ์อากาศ (การ์ด + เส้น) */
 .chart-head { padding-bottom: 12px; }
@@ -1485,13 +1580,53 @@ defineExpose({ loadForecast });
 .hour-card-time { font-size: 0.72rem; color: var(--muted); }
 .hour-card-icon { color: var(--w-icon); }
 .hour-card-pm25 { font-size: 1rem; font-weight: 600; }
+/* ชั่วโมงที่ฝุ่นต่ำที่สุด: ป้าย "ต่ำสุด" ใต้ตัวเลข แบบเดียวกับป้าย "พรุ่งนี้" (ไม่มีกรอบ) */
+.hour-card-lowest-tag { font-size: 0.65rem; font-weight: 700; color: var(--lowest); line-height: 1; }
+.hour-card-day-tag { font-size: 0.65rem; font-weight: 700; color: var(--accent); line-height: 1; }
+.hour-card-risk-tag { font-size: 0.65rem; font-weight: 700; color: var(--danger); line-height: 1; }.chart-head { flex-wrap: wrap; align-items: center; row-gap: 8px; }
+.lowest-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px;
+  padding: 4px 8px 4px 12px; border: 0; border-radius: 18px;
+  background: color-mix(in srgb, var(--lowest) 12%, transparent); color: var(--ink);
+  font: inherit; font-size: 0.85rem; cursor: pointer; white-space: nowrap;
+}
+.lowest-chip:hover { background: color-mix(in srgb, var(--lowest) 20%, transparent); }
+.lowest-chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--lowest); }
+.lowest-chip-label { color: var(--muted); }
+.lowest-chip-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+/* ช่องว่างหลัง "พรุ่งนี้" ใช้ margin เพราะ Vue ตัดช่องว่างท้าย element ใน template ทิ้ง */
+.lowest-chip-day { margin-right: 0.35em; }
+.lowest-chip svg { color: var(--muted); }
+.lowest-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lowest-chip-wrap { position: relative; display: inline-flex; align-items: center; gap: 2px; }
+.lowest-info-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer;
+}
+.lowest-info-btn:hover, .lowest-info-btn[aria-expanded="true"] { color: var(--ink); background: var(--track); }
+.lowest-info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lowest-chip-tip {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 5;
+  width: max-content; white-space: nowrap; padding: 8px 11px; border-radius: 10px;
+  background: var(--card); color: var(--muted); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.45;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+  opacity: 0; transform: translateY(-4px); pointer-events: none; transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.lowest-chip-tip::before {
+  content: ""; position: absolute; left: 13px; top: -5px; width: 10px; height: 10px;
+  background: var(--card); border-left: 1px solid var(--line); border-top: 1px solid var(--line); transform: rotate(45deg);
+}
+/* ชี้เมาส์ได้จริงเท่านั้น (มือถือแตะแล้ว :hover ค้าง) หรือโฟกัสด้วยคีย์บอร์ด */
+@media (hover: hover) { .lowest-info-btn:hover ~ .lowest-chip-tip { opacity: 1; transform: none; } }
+.lowest-info-btn:focus-visible ~ .lowest-chip-tip, .lowest-chip-tip.open { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .lowest-chip-tip { transition: none; } }
 
 .weather-chart-svg { display: block; margin-top: 4px; }
 .weather-chart-svg :deep(.axis-label) { font-size: 9px; fill: var(--muted); }
-.weather-chart-svg :deep(.now-line) { stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.weather-chart-svg :deep(.now-line) { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.55; }
 .weather-chart-svg :deep(.thr-grid-line) { stroke: var(--w-pm25); stroke-width: 1; opacity: 0.25; stroke-dasharray: 2 3; }
 .weather-chart-svg :deep(.past-band) { fill: var(--track); opacity: 0.55; }
-.weather-chart-svg :deep(.past-label) { font-size: 8px; fill: var(--muted); }
+.weather-chart-svg :deep(.past-label) { font-size: 10px; font-weight: 600; fill: var(--muted); }
 
 .chart-foot {
   display: flex;
@@ -1588,8 +1723,8 @@ defineExpose({ loadForecast });
 .segmented-label { font-size: 0.92rem; font-weight: 600; }
 .segmented-examples { display: flex; flex-direction: column; gap: 3px; align-items: center; }
 .segmented-examples span { font-size: 0.7rem; line-height: 1.2; white-space: nowrap; }
-/* ปุ่มที่ไม่ได้เลือก: ไอคอนกับชื่อระดับใช้ var(--ink) ทั้งสองธีม เดิมได้ var(--muted) จาก .segmented-btn
-   ซึ่งจางจนกลืนกับพื้น var(--track) ส่วนตัวอย่างกิจกรรมยังเป็น var(--muted) ตามเดิม (ได้จาก .segmented-btn อยู่แล้ว) */
+/* ปุ่มที่ไม่ได้เลือก: ไอคอนกับชื่อระดับใช้ var(--ink) ทั้งสองธีม เพราะ var(--muted) จาก .segmented-btn
+   จางจนกลืนกับพื้น var(--track) ส่วนตัวอย่างกิจกรรมยังเป็น var(--muted) (ได้จาก .segmented-btn อยู่แล้ว) */
 .segmented-btn:not(.active) .segmented-label,
 .segmented-btn:not(.active) svg {
   color: var(--ink);
@@ -1657,6 +1792,27 @@ defineExpose({ loadForecast });
 /* margin-left: ช่องว่างใน span ที่ฟอนต์ 0.85rem แคบไป ดูติดกับตัวเลขใหญ่ */
 .summary-unit { font-family: var(--font-sans); font-weight: 400; font-size: 0.85rem; color: var(--muted); margin-left: 0.3em; }
 .summary-text { margin: 0; font-size: 0.95rem; line-height: 1.6; }
+/* ใช้ตอนเทียบสองโมเดล: ปุ่มสลับแบบแคปซูลมุมขวาบน (หน้าตาเดียวกับ .range-seg ในหน้าเทียบผล) แล้วแสดงทีละแหล่ง
+   flex-wrap: จอแคบมากจนไม่พอ ปุ่มตกลงไปบรรทัดใต้ชื่อการ์ดแทนการดันการ์ดให้กว้าง */
+.summary-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.summary-switch { display: inline-flex; flex-shrink: 0; background: var(--track); border-radius: 999px; padding: 2px; gap: 2px; }
+.summary-switch button {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  min-height: 26px;
+  cursor: pointer;
+}
+.summary-switch button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.summary-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.summary-source { padding: 10px 0 4px; }
+.summary-source-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; font-size: 0.8rem; color: var(--muted); }
+.summary-tag { padding: 1px 8px; border-radius: 999px; background: var(--line); color: var(--muted); font-size: 0.75rem; }
 
 /* โครงตอนโหลด ทำให้หน้าตาเหมือนการ์ดจริงแต่ละใบ (ไม่ใช่กรอบเปล่า) หน้าจะได้ไม่กระโดดตอนเปลี่ยนเป็นเนื้อหาจริง
    ความสูงรวมควรใกล้ของจริงที่สุด */
@@ -1719,7 +1875,7 @@ defineExpose({ loadForecast });
   .dq-toggle :deep(svg) { transition: none; }
 }
 
-/* ===== แผนที่ภาพรวมทั้งภาค (CSS ย้ายมาจาก MapView.vue ปรับให้ใช้สีของหน้านี้) ===== */
+/* ===== แผนที่ภาพรวมทั้งภาค ===== */
 .map-overview-card { padding-bottom: 14px; margin-bottom: 16px; }
 .map-back-btn {
   border: 0; background: var(--track); color: var(--ink); font-family: inherit; font-weight: 600;

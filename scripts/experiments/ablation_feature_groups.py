@@ -89,7 +89,7 @@ def main():
     df = df[~df["is_zero_shot"]].reset_index(drop=True)
 
     train_df, _, test_df = train_mod.split_train_calib_test(df)
-    print(f"train={len(train_df)}  test={len(test_df)}  (split เดียวกับ task A / CHANGELOG 75)")
+    print(f"train={len(train_df)}  test={len(test_df)}  (split เดียวกับ task A)")
 
     all_features = train_mod.FEATURE_COLS
     assert sum(len(v) for v in FEATURE_GROUPS.values()) == len(all_features), "feature group ไม่ครบ"
