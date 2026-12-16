@@ -1,6 +1,5 @@
 <script setup>
-// หน้าเปรียบเทียบผลพยากรณ์ (เฉพาะผู้ดูแลระบบ) — จัดหน้าใหม่ CHANGELOG 329, เลือก horizon/กราฟแบบ A CHANGELOG 330
-// นับเฉพาะรุ่นที่ deploy อยู่ (v3 + Fallback) และ live ล้วน ผ่าน scope=current ของ API
+
 import { ref, computed, onMounted, watch } from "vue";
 import { CircleCheck, CircleAlert, CircleX, ChevronDown, ChevronLeft, ChevronRight, MapPin } from "@lucide/vue";
 import { provinceState, selectProvince } from "../provinces";
@@ -159,7 +158,7 @@ const CH = { w: 440, h: 230, left: 30, right: 12, top: 10, bottom: 26 };
 const thaiDay = (d) => d.toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "Asia/Bangkok" });
 const thaiClock = (d) => d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" });
 
-// แบบ A (CHANGELOG 330): แกน x เรียงตามลำดับเวลา แสดงเฉพาะชั่วโมงที่มีค่าจริงแล้ว ต่อกันเป็นเส้นเดียว
+// แกน x เรียงตามเวลา แสดงเฉพาะชั่วโมงที่มีค่าจริงแล้ว ต่อกันเป็นเส้นเดียว
 // (ช่วงที่แอปปิดไม่ทิ้งที่ว่างและไม่มีเส้นคั่น — หัวการ์ดบอกไว้) คั่นวันด้วยเส้นบาง
 const chart = computed(() => {
   const items = (series.value?.points || [])

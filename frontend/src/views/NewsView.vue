@@ -5,7 +5,7 @@ import { provinceState, selectProvince } from "../provinces";
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
 import { t, isEn, clock, provinceName } from "../i18n";
 
-// หน้า "ข่าว": หัวข้อข่าวฝุ่นในภาคอีสานจาก /api/news (Google News RSS, CHANGELOG 326)
+// หน้า "ข่าว": หัวข้อข่าวฝุ่นในภาคอีสานจาก /api/news (Google News RSS)
 // แสดงแค่หัวข้อ สำนักข่าว เวลา กดแล้วไปอ่านที่เว็บต้นทาง ข่าวชุดเดียวกันทุกจังหวัด
 // จังหวัดที่เลือกมีผลแค่ชิปบนการ์ดที่พูดถึงจังหวัดนั้น และกล่องแจ้งเมื่อไม่มีข่าวของจังหวัดนี้เลย
 const TZ = "Asia/Bangkok";
@@ -70,7 +70,7 @@ function dayLabel(key) {
   return `${head} ${date}`;
 }
 
-// ไฮไลต์เฉพาะคำของจังหวัดที่เลือก (province_terms จาก backend, CHANGELOG 332) ไม่ใช้ v-html
+// ไฮไลต์เฉพาะคำของจังหวัดที่เลือก (province_terms จาก backend) ไม่ใช้ v-html
 // จังหวัดอื่นที่ข่าวพูดถึงไปเป็นชิปใต้หัวข้อแทน คำว่า "อีสาน" ไม่ไฮไลต์
 function titleParts(title, term) {
   if (!term || !title.includes(term)) return [{ text: title, hit: false }];
@@ -255,7 +255,7 @@ const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value
 <style scoped>
 /* สีทั้งหมดมาจาก :root ใน assets/main.css (ธีมสว่าง/มืด) ระยะและการ์ดชุดเดียวกับ HistoryView.vue */
 .news-page {
-  /* ป้ายประเภทข่าว (CHANGELOG 332) */
+  /* ป้ายประเภทข่าว */
   --c-pm-bg: #e6eefc; --c-pm-ink: #1d4ed8;
   --c-warning-bg: #fdf0d5; --c-warning-ink: #8a4b00;
   --c-fire-bg: #fde4dc; --c-fire-ink: #a3300f;
@@ -326,7 +326,7 @@ a.news-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .section-title { margin: 4px 4px 0; font-family: var(--font-display); font-size: 1.05rem; font-weight: 600; }
 .section-title-rest { margin-top: 12px; margin-bottom: -6px; }
 .news-title { margin: 0; font-size: 0.97rem; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
-/* ชื่อจังหวัดที่เลือก: ตัวหนาสี accent (เลิกใช้พื้นสีส้มแบบเดิม ที่ดูเหมือนคำเตือน) */
+/* ชื่อจังหวัดที่เลือก: ตัวหนาสี accent (ไม่ใช้พื้นสีส้ม เพราะดูเหมือนคำเตือน) */
 .news-hit { color: var(--accent); font-weight: 800; }
 .news-ext { flex-shrink: 0; margin-top: 2px; color: var(--muted); }
 

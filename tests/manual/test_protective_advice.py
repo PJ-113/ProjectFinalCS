@@ -1,4 +1,4 @@
-"""ทดสอบตารางกฎการ์ด "คำแนะนำวันนี้" (PROTECTIVE_ADVICE_RULES / protective_advice_config ใน app.py, CHANGELOG 270)
+"""ทดสอบตารางกฎการ์ด "คำแนะนำวันนี้" (PROTECTIVE_ADVICE_RULES / protective_advice_config ใน app.py)
 ไม่แตะ DB ไม่เรียก API ภายนอก — ตรวจโครงสร้างตารางล้วนๆ
 รัน: python tests/manual/test_protective_advice.py
 """

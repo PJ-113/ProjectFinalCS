@@ -1,5 +1,5 @@
 """
-วัดความต่างของข้อมูลอากาศระหว่างตอนฝึกสอนกับตอนใช้งานจริง ด้วย Open-Meteo Previous Runs API (CHANGELOG 323)
+วัดความต่างของข้อมูลอากาศระหว่างตอนฝึกสอนกับตอนใช้งานจริง ด้วย Open-Meteo Previous Runs API
 
 ที่มา: ฝึกสอนใช้ Archive API แต่ระบบจริงดึง current จาก Forecast API (future-todo ข้อ 14)
 ครั้งก่อน (weather_train_serve_skew.py) เทียบกับ Historical Forecast API แล้วได้ค่าเท่ากันทุกชั่วโมง วัดอะไรไม่ได้
@@ -174,7 +174,7 @@ def run_rest(wx, test_df, by_slug, bt_mod):
         cap["datetime_utc"] = pd.to_datetime(cap["current_time_utc"])
         # แอปดึงนาทีไหนก็ได้ (งานรายชั่วโมงนับจากตอนเปิดแอป) ค่า current เป็นค่า 15 นาที
         # จึงประมาณค่า archive ระหว่างชั่วโมงแบบเส้นตรง (ทิศลมประมาณผ่าน sin/cos)
-        # ฝน: ตั้งแต่ CHANGELOG 324 ทั้งแอปและสคริปต์เก็บค่าบันทึกยอดฝนรายชั่วโมงของชั่วโมงที่เพิ่งจบ (ค่าที่ป้อนโมเดลจริง)
+        # ฝน: ตอนนี้ทั้งแอปและสคริปต์เก็บค่าบันทึกยอดฝนรายชั่วโมงของชั่วโมงที่เพิ่งจบ (ค่าที่ป้อนโมเดลจริง)
         # แถวก่อนหน้านั้น (2026-12-07 ช่วงบ่าย ก่อนแก้) เป็นยอด 15 นาที แต่ฝนเป็น 0 ทุกแถว (หน้าแล้ง) จึงไม่กระทบ
         cap = cap.rename(columns={
             "temperature_2m": "temp", "relative_humidity_2m": "humidity", "wind_speed_10m": "wind_speed",

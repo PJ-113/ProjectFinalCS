@@ -292,7 +292,7 @@ export default {
   'ยืนยันรหัสผ่านใหม่': 'Confirm new password',
   'กำลังเปลี่ยน...': 'Changing...',
 
-  // ===== หน้าเกี่ยวกับ (SettingsAboutView.vue, CHANGELOG 305) =====
+  // ===== หน้าเกี่ยวกับ (SettingsAboutView.vue) =====
   'ข้อมูล': 'Info',
   'เกี่ยวกับ DustCast24': 'About DustCast24',
   'วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ': 'How forecasts work, data sources, reading the screen',
@@ -361,7 +361,7 @@ export default {
   'ย่อเหลือ {n} อันดับแรก': 'Show top {n} only',
   'ข้อมูลครบ {a}/{b} วัน': 'Complete data {a}/{b} days',
 
-  // หน้าข่าว (NewsView.vue, CHANGELOG 326) หัวข้อข่าวเป็นภาษาไทยตามต้นฉบับ
+  // หน้าข่าว (NewsView.vue) หัวข้อข่าวเป็นภาษาไทยตามต้นฉบับ
   'ข่าว': 'News',
   'เมื่อวาน': 'Yesterday',
   'กำลังโหลดข่าว…': 'Loading news…',

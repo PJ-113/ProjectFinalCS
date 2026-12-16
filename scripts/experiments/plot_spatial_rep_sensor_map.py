@@ -1,4 +1,4 @@
-"""แผนที่จุดวัดที่ใช้ในการทดลองความแม่นยำรอบสถานี (CHANGELOG 343) บนแผนที่ OpenStreetMap
+"""แผนที่จุดวัดที่ใช้ในการทดลองความแม่นยำรอบสถานี บนแผนที่ OpenStreetMap
 
 วาด 2 ภาพต่อพื้นที่: ภาพรวมรัศมี 20 กม. และภาพขยายเขตเมือง 6 กม. แสดงเฉพาะจุดที่ผ่าน QC ช่วงประเมิน
 (ชุดที่ใช้คิดผลหลัก) ข้อมูลจุดและผล QC อ่านจาก models/spatial_rep_qc_*.csv
@@ -137,7 +137,7 @@ def main():
     sensors = (qc.pivot_table(index=["source", "sensor_id", "name", "lat", "lon", "dist_km"], columns="window",
                               values="pass_qc", aggfunc="first").reset_index().sort_values("dist_km"))
     n_all = len(sensors)
-    sensors = sensors[sensors["eval"].astype(bool)]  # ผู้ใช้ขอให้แสดงเฉพาะจุดที่ใช้ในผลหลัก
+    sensors = sensors[sensors["eval"].astype(bool)]  # แสดงเฉพาะจุดที่ใช้ในผลหลัก
     n_used = len(sensors)
 
     fig, axes = plt.subplots(1, 2, figsize=(15, 7.8))

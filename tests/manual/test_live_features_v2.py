@@ -1,5 +1,5 @@
 """
-ทดสอบ feature live ของโมเดล v2: compute_neighbor_features (นโยบายเพื่อนบ้าน), count_fire_hotspots,
+ทดสอบ feature live ที่โมเดลใช้: compute_neighbor_features (นโยบายเพื่อนบ้าน), count_fire_hotspots,
 get_fire_hotspots (ไม่ล่ม/ไม่รั่วคีย์), get_recent_series (cache), select_model(force_naive), build_feature_row,
 offset ป้ายเวลา OpenAQ, และ get_forecast() ตลอดเส้นทาง
 
@@ -306,7 +306,7 @@ def main():
     ok_neighbor = {"status": "ok", "policy": "k1_exact", "neighbors_used": [rank[0]], "pm25_neighbor_avg": 12.0, "nb_trend_12h": 1.0}
     none_neighbor = {"status": "no_fresh_neighbor", "policy": None, "neighbors_used": [], "pm25_neighbor_avg": np.nan, "nb_trend_12h": np.nan}
     try:
-        # (ก) ปกติ: เพื่อนบ้านสด + FIRMS ใช้ไม่ได้ -> โมเดล v2 ทุก horizon, fire=0 พร้อม flag, ถูก log
+        # (ก) ปกติ: เพื่อนบ้านสด + FIRMS ใช้ไม่ได้ -> MODEL_LGB/MODEL_XGB ทุก horizon, fire=0 พร้อม flag, ถูก log
         app.get_recent_series = lambda prov_, strict=False, max_age_s=0, info=None: make_df(now_h - pd.Timedelta(hours=1), base=15.0)
         app.compute_neighbor_features = lambda prov_, t, fetch=None: ok_neighbor
         res = app.get_forecast(prov)

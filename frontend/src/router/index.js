@@ -13,13 +13,13 @@ const router = createRouter({
       component: DashboardMap,
     },
     {
-      // ค่าฝุ่นที่วัดได้จริงย้อนหลัง 7/30/90 วัน (CHANGELOG 308) ไม่ต้อง login
+      // ค่าฝุ่นที่วัดได้จริงย้อนหลัง 7/30/90 วัน ไม่ต้อง login
       path: '/history',
       name: 'history',
       component: () => import('../views/HistoryView.vue'),
     },
     {
-      // หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News (CHANGELOG 326) ไม่ต้อง login
+      // หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News ไม่ต้อง login
       path: '/news',
       name: 'news',
       component: () => import('../views/NewsView.vue'),
@@ -78,7 +78,7 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
-      // หน้าเกี่ยวกับ (CHANGELOG 305) ไม่ต้อง login
+      // หน้าเกี่ยวกับ ไม่ต้อง login
       path: '/settings/about',
       name: 'settings-about',
       component: () => import('../views/SettingsAboutView.vue'),

@@ -34,7 +34,7 @@ _EXAMPLE_MIN_RISK_HORIZON_DISPLAY_TIME = "15:00"
 _EXAMPLE_LATEST_PM25 = 45.0
 _EXAMPLE_TREND_PERIOD = "บ่าย"
 _EXAMPLE_STALE_HOURS = 8.0
-_EXAMPLE_RISK_ALERT = {  # ตัวอย่าง risk_alert_for(): เกินอยู่แล้วตอนนี้ ไปถึง 22:00 น. (CHANGELOG 272)
+_EXAMPLE_RISK_ALERT = {  # ตัวอย่าง risk_alert_for(): เกินอยู่แล้วตอนนี้ ไปถึง 22:00 น.
     "now": True, "start_horizon": None, "start_display_time": None,
     "until_horizon": 7, "until_display_time": "22:00", "through_window_end": False,
 }
@@ -102,7 +102,7 @@ def main():
             send_info = {}
             ok = app.send_push(endpoint, p256dh, auth, title, body, condition,
                                url=app.push_click_url(sub_province), info=send_info)
-            # บันทึกลง push_log ด้วย source="simulate" (CHANGELOG 282) — สรุปสถิติกรองเอาเฉพาะ "scheduler" ได้
+            # บันทึกลง push_log ด้วย source="simulate" — สรุปสถิติกรองเอาเฉพาะ "scheduler" ได้
             app.log_push("simulate", sub_province, condition, title, body, ok, subscription_id=sub_id,
                          user_id=user_id, risk_group=risk_group,
                          status_code=send_info.get("status_code"), error_type=send_info.get("error_type"))

@@ -126,7 +126,6 @@ const summary = computed(() => {
     counts[levelIndex(d.avg)] += 1;
     fullCount += 1;
   }
-  // วันนี้ที่ยังไม่ครบไม่นับเป็น "ข้อมูลไม่ครบ" เพราะยังไม่จบวัน
   const missing = days.value.filter((d) => !isFull(d) && !isToday(d)).length;
   return { avg, counts, fullCount, missing };
 });

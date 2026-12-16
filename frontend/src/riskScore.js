@@ -6,7 +6,7 @@ import { t } from './i18n'
 export const ACTIVITY_LEVELS = ['เบา', 'ปานกลาง', 'หนัก']
 
 // ตัวอย่างกิจกรรมระดับละ 2 อย่าง แสดงในปุ่มเลือกความหนัก ให้นึกออกเร็วว่าระดับไหนคือกิจกรรมแบบไหน
-// (เดิมมีแค่ "เบา/ปานกลาง/หนัก" ซึ่งไม่ชัดว่าหมายถึงอะไร)
+// (แค่ "เบา/ปานกลาง/หนัก" อย่างเดียวไม่ชัดว่าหมายถึงอะไร)
 export const ACTIVITY_EXAMPLES = {
   เบา: ['เดินเล่น', 'รดน้ำต้นไม้'],
   ปานกลาง: ['ปั่นจักรยาน', 'เต้นแอโรบิก'],
@@ -46,8 +46,7 @@ function classifyLevel(value) {
   return LEVEL_BOUNDARIES[LEVEL_BOUNDARIES.length - 1][1]
 }
 
-// สูตรเดียวกับ compute_risk_score() ใน app.py (linear interpolation)
-// offset/breakpoint มาจาก config ที่ backend ส่งมา
+// สูตรเดียวกับ compute_risk_score() ใน app.py (linear interpolation) ค่าใน config มาจาก backend
 export function computeRiskScore(pm25, config, activity) {
   if (pm25 == null || !config) return { score: null, level: '', effective_pm25: null }
   const activityOffset = config.activity_offsets[activity] ?? 0
@@ -73,8 +72,6 @@ export function computeRiskScore(pm25, config, activity) {
   }
 }
 
-// คำแนะนำสั้นๆ ต่อท้ายคะแนน ไม่ขึ้นต้นด้วย "ความเสี่ยง<ระดับ>" เพราะ .level-name-lg แสดงอยู่ข้างบนแล้ว
-// (ก่อนมีเกจ์สี ข้อความนี้อยู่เดี่ยวๆ เลยต้องบอกระดับในตัวเอง)
 const RISK_SCORE_ADVICE = {
   ดีมาก: 'ทำกิจกรรมได้ตามปกติ',
   ดี: 'ทำกิจกรรมได้ตามปกติ',

@@ -1,4 +1,4 @@
-"""สรุปประวัติการส่ง Web Push จากตาราง push_log (CHANGELOG 282) — อ่านอย่างเดียว ไม่แก้ข้อมูล
+"""สรุปประวัติการส่ง Web Push จากตาราง push_log — อ่านอย่างเดียว ไม่แก้ข้อมูล
 
 นับเฉพาะ source='scheduler' (push จริงจากรอบรายชั่วโมง) — ไม่นับ 'test' (/api/push/test) และ 'simulate'
 (scripts/tools/simulate_push_notification.py) แต่โชว์จำนวนแยกไว้ท้ายรายงาน

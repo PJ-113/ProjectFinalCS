@@ -145,7 +145,7 @@ def test_4_single_none_explores(app):
     print("\n" + "=" * 90)
     print("TEST 4: Single-model cold start -> explores the missing one sometimes (both directions)")
     print("=" * 90)
-    print("(regression guard for the bug fixed in CHANGELOG (20): checking only one side of")
+    print("(regression guard for an old bug: checking only one side of")
     print(" None used to starve the other model of live data forever)")
 
     clear_test_rows(app)

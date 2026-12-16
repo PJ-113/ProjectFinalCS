@@ -1,6 +1,4 @@
-// เส้นโค้ง (Catmull-Rom แปลงเป็น cubic Bezier) แทนเส้นตรง ตอนค่าแกว่งน้อย (เช่น 15-20 µg/m³)
-// เส้นตรงจะดูหักๆ เส้นโค้งดูเนียนกว่า ใช้ร่วมกันระหว่างกราฟรายชั่วโมงหน้าแรก (DashboardMap.vue)
-// และกราฟในหน้าย้อนหลัง (HistoryView.vue) runPoints: [{x, y}] ที่ต่อเนื่องกัน (ไม่มีจุดว่าง)
+
 export function smoothPathD(runPoints) {
   if (runPoints.length < 2) return "";
   let d = `M${runPoints[0].x},${runPoints[0].y} `;
@@ -16,8 +14,7 @@ export function smoothPathD(runPoints) {
   return d.trim();
 }
 
-// แบ่งจุดเป็นช่วงต่อเนื่อง ตัดตรงที่ค่าเป็น null (ไม่ลากเส้นข้ามช่วงที่ไม่มีข้อมูล)
-// values: ค่าตามลำดับ, xFor(i)/yFor(v): แปลงเป็นพิกัด
+
 export function toRuns(values, xFor, yFor) {
   const runs = [];
   let current = [];

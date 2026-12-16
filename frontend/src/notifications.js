@@ -42,14 +42,11 @@ const RISK_WHO = { ทั่วไป: 'ทุกคน', 'เด็ก-ผู�
 // หมายเหตุเรื่องข้อจำกัดของโมเดล แสดงใต้คำเตือนฝุ่นสูงเท่านั้น (แบนเนอร์หน้าแรกกับกระดิ่ง ไม่ใส่ใน push)
 export const RISK_ALERT_NOTE = 'ช่วงฝุ่นสูง ค่าพยากรณ์อาจต่ำกว่าความจริงเล็กน้อย'
 
-// คำเตือนฝุ่นสูงแบบรวม แทน buildWarningMessage กับ buildImminentRiskMessage ที่เคยขึ้นคู่กัน
-// บอกว่าใครควรระวังและถึงเมื่อไหร่ ไม่ใช้คำว่า "เกณฑ์" เพราะจะสับสนกับป้ายระดับมาตรฐาน
-// หัวข้อ "{กลุ่ม} ควรระวังฝุ่นตอนนี้" ผู้ใช้เลือกเอง แทน "ฝุ่นตอนนี้สูงเกินไปสำหรับ…" ที่อ่านแล้วเหมือนแปลมา
-// alert คือ risk_alert จาก /api/forecast หรือ /api/notifications/status คืนค่า { title, sub }
+// คำเตือนฝุ่นสูงแบบรวม บอกว่าใครควรระวังและถึงเมื่อไหร่ ไม่ใช้คำว่า "เกณฑ์" เพราะจะสับสนกับป้ายระดับมาตรฐาน
+// alert คือ risk_alert จาก /api/forecast หรือ /api/notifications/status
 // ต้องตรงกับ risk_alert_text_th() ใน app.py (ข้อความ Web Push)
-// คืน { title, sub, laterCount } laterCount คือจำนวนช่วงเสี่ยงอื่นหลังช่วงแรก (CHANGELOG 303)
-// เดิมบอกแค่ช่วงแรก แต่ประวัติแสดงทุกช่วง ผู้ใช้เห็นสองที่ไม่ตรงกัน
-// ในแอปแสดงเป็นลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง ›" ที่เลื่อนไปกราฟรายชั่วโมง (ผู้ใช้เลือกแบบลิงก์ แทนป้ายเวลาที่ดูเยอะไป)
+// คืน { title, sub, laterCount } laterCount คือจำนวนช่วงเสี่ยงอื่นหลังช่วงแรก
+// ในแอปแสดงเป็นลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง ›" ที่เลื่อนไปกราฟรายชั่วโมง
 // push ไม่มีลิงก์ จึงใช้ "หลังจากนั้นยังมีอีก N ช่วง" แทน (risk_alert_text_th ใน app.py)
 export function buildRiskAlert(alert, riskGroup) {
   return { ...buildRiskAlertMain(alert, riskGroup), laterCount: (alert.later_periods || []).length }
@@ -78,8 +75,8 @@ function buildRiskAlertMain(alert, riskGroup) {
     else sub = t('คาดว่าจะลดลงภายในชั่วโมงหน้า')
     return { title, sub }
   }
-  // ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร (CHANGELOG 302)
-  // ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ผู้ใช้อ่านตัวเลขสองชุดแล้วสับสน
+  // ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร
+  // ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ตัวเลขสองชุดอ่านแล้วสับสน
   const hours = alert.until_horizon - alert.start_horizon + 1
   if (alert.through_window_end) {
     return {
@@ -100,15 +97,14 @@ export function buildWarningMessage(riskGroup) {
 }
 
 // ระดับฝุ่นเปลี่ยน: transition คือ { from_level, to_level, from_pm25, to_pm25, direction, levels_moved }
-// จาก backend ไม่ขึ้นกับกลุ่มเสี่ยง จึงไม่ต้องมีข้อความแยกต่อกลุ่มแบบ buildWarningMessage
+// จาก backend ไม่ขึ้นกับกลุ่มเสี่ยง จึงไม่ต้องมีข้อความแยกต่อกลุ่ม
 // ขึ้นต้นด้วยสรุปเป็นภาษาพูดก่อน (แย่ลง/ดีขึ้น เล็กน้อย/มาก ตาม levels_moved) แล้วตามด้วย "จาก X เป็น Y"
 // ใส่แค่ค่า PM2.5 ล่าสุด (to_pm25) ไม่ใส่ from_pm25 เพราะข้อความยาวจนตัดบรรทัดไม่สวย
-// (ผู้ใช้เลือกตัดค่าก่อนหน้าออก แทนการเปลี่ยนวิธีตัดบรรทัด)
 export function buildLevelTransitionMessage(transition) {
   const directionWord = transition.direction === 'worse' ? 'แย่ลง' : 'ดีขึ้น'
   const magnitude = transition.levels_moved >= 2 ? 'มาก' : 'เล็กน้อย'
   // แปลทั้งวลีหัว ("อากาศแย่ลงมาก" และอีก 3 แบบ) ไม่แปลทีละคำ เพราะไทยกับอังกฤษเรียงคำไม่เหมือนกัน
-  // ไม่ใส่เครื่องหมายคำพูดรอบชื่อระดับ (ผู้ใช้ขอ CHANGELOG 322) ต้องตรงกับ _push_payload_for() ใน app.py
+  // ไม่ใส่เครื่องหมายคำพูดรอบชื่อระดับ ต้องตรงกับ _push_payload_for() ใน app.py
   return t('{head} จาก {from} เป็น {to} ({pm} µg/m³)', {
     head: t(`อากาศ${directionWord}${magnitude}`),
     from: t(transition.from_level),
@@ -132,8 +128,8 @@ export function buildImminentRiskMessage(item) {
 
 // แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) เรียกเฉพาะตอน trend_direction === "down"
 // trendDay = {rel: 'today'|'tomorrow', date: 'YYYY-MM-DD'} จาก backend (trend_day_info ใน app.py)
-// ช่วงเวลาในพยากรณ์ 24 ชม. อาจเป็นของพรุ่งนี้ เดิมบอกแค่ "ช่วงบ่าย" อ่านตอนเย็นแล้วเข้าใจผิดว่าบ่ายวันนี้
-// (CHANGELOG 340) ข้อความต้องตรงกับ improving_trend_text_th ใน app.py (ใช้กับ push)
+// ช่วงเวลาในพยากรณ์ 24 ชม. อาจเป็นของพรุ่งนี้ จึงบอกวันด้วย
+// ข้อความต้องตรงกับ improving_trend_text_th ใน app.py (ใช้กับ push)
 export function formatTrendDay(trendDay) {
   if (!trendDay?.date) return ''
   const [, m, d] = trendDay.date.split('-').map(Number)
@@ -143,7 +139,7 @@ export function formatTrendDay(trendDay) {
   return isEn() ? `${word} (${months[m - 1]} ${d})` : `${word} (${d} ${months[m - 1]})`
 }
 
-// atRisk = ช่วงนั้นยังมีชั่วโมงที่เกินเกณฑ์ของกลุ่มเสี่ยง (trend_at_risk จาก backend, CHANGELOG 341)
+// atRisk = ช่วงนั้นยังมีชั่วโมงที่เกินเกณฑ์ของกลุ่มเสี่ยง (trend_at_risk จาก backend)
 // ฝุ่นแค่ต่ำกว่าช่วงอื่นของวัน ไม่ได้ปลอดภัย ข้อความต้องบอก และการ์ดใช้สีกลางแทนสีเขียว
 export function buildImprovingTrendMessage(trendPeriod, trendDay = null, atRisk = false) {
   const day = formatTrendDay(trendDay)
@@ -164,12 +160,11 @@ export function buildStationSilenceMessage(staleHours) {
 
 let _fetchPromise = null
 
-// /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล บางทีก็เรียก Gemini)
+// /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล บางทีก็เรียก LLM)
 // จึงเก็บ promise ไว้ใช้ร่วมกัน กันยิงซ้ำตอน AppHeader กับหน้าพยากรณ์ mount พร้อมกัน
 // จังหวัดที่กระดิ่งเฝ้าผ่าน /api/notifications/status (home_province ของผู้ใช้) null = เฝ้าจังหวัดที่เปิดดูอยู่
-// fetchForecast() ถูกเรียกจากหน้าแรกทุกครั้งที่โหลดพยากรณ์ของจังหวัดที่เปิดดู เดิมเขียนทับ notificationState เสมอ
-// ผู้ใช้ที่ตั้งจังหวัดหลักไว้แต่เปิดดูจังหวัดอื่น กระดิ่งจึงแสดงข้อมูลจังหวัดที่เปิดดูแทนจังหวัดหลัก
-// (/api/forecast ช้ากว่าเลยเสร็จทีหลังและทับ) เจอตอนตรวจด้วยเบราว์เซอร์ CHANGELOG 307
+// fetchForecast() ถูกเรียกทุกครั้งที่หน้าแรกโหลดจังหวัดที่เปิดดู ห้ามเขียนทับ notificationState
+// ถ้าผู้ใช้ตั้งจังหวัดหลักไว้ ไม่งั้นกระดิ่งจะแสดงจังหวัดที่เปิดดูแทนจังหวัดหลัก
 let _bellHomeProvince = null
 
 // กระดิ่งเฝ้าจังหวัดที่เปิดดูอยู่ (guest หรือผู้ใช้ที่ยังไม่ตั้งจังหวัดหลัก) ใช้แทนการเรียก fetchForecast() ตรงๆ จาก AppHeader
@@ -181,7 +176,7 @@ export function watchSelectedProvince() {
 export async function fetchForecast() {
   if (_fetchPromise) return _fetchPromise
   const province = provinceState.selected
-  // อัปเดตกระดิ่งเฉพาะตอนกระดิ่งเฝ้าจังหวัดเดียวกับที่โหลด ค่าที่คืนให้หน้าแรกเหมือนเดิมทุกกรณี
+  // อัปเดตกระดิ่งเฉพาะตอนกระดิ่งเฝ้าจังหวัดเดียวกับที่โหลด ค่าที่คืนให้หน้าแรกไม่ขึ้นกับเงื่อนไขนี้
   // เช็คตอนผลมาถึง ไม่ใช่ตอนเริ่ม: หน้าแรกเริ่มโหลดก่อน fetchCurrentUser() เสร็จ ตอนเริ่มจึงยังไม่รู้ว่ามีจังหวัดหลัก
   const feedsBell = () => !_bellHomeProvince || _bellHomeProvince === province
   if (feedsBell()) notificationState.status = 'loading'
@@ -306,7 +301,7 @@ function formatHM(date) {
 
 // หัวการ์ดประวัติ: "2026-09-23 21:00" จาก backend แปลงเป็น "วันนี้ 21:00 น." / "เมื่อวาน ..." / "23 ก.ย. ..."
 // เทียบกับวันที่ปัจจุบันของเบราว์เซอร์
-// ป้ายเวลาของรายการประวัติ (CHANGELOG 303) รายการที่มีช่วงเสี่ยงใน 24 ชม. เป็นผลพยากรณ์ ณ เวลานั้น
+// ป้ายเวลาของรายการประวัติ: รายการที่มีช่วงเสี่ยงใน 24 ชม. เป็นผลพยากรณ์ ณ เวลานั้น
 // จึงขึ้นต้นว่า "พยากรณ์เมื่อ" ผู้ใช้จะเข้าใจว่าเวลาต่างจากคำเตือนปัจจุบันได้ ส่วนรายการอื่น (ระดับเปลี่ยน,
 // ฝุ่นตอนนั้นสูง, แนวโน้มดีขึ้น) มาจากค่าที่วัดได้จริง ใช้เวลาเฉยๆ
 export function historyTimeLabel(item) {
@@ -344,7 +339,6 @@ function groupConsecutive(horizons) {
 }
 
 // horizon (1-24) -> เวลานาฬิกา นับจาก base (เวลาที่บันทึก snapshot)
-// แยกออกมาจาก formatRange() เพื่อให้ buildImminentRiskMessage() ที่อยากได้เวลาจุดเดียวใช้ด้วย
 function horizonToClockTime(base, h) {
   return new Date(base.getTime() + h * 3600000)
 }
@@ -365,8 +359,7 @@ function formatRange(base, start, end) {
 export function summarizeHistoryItem(item) {
   let headline = ''
   let ranges = []
-  // เดิมแถวที่มาถึงตรงนี้มีแค่ 2 แบบ (เสี่ยงตอนนี้/เสี่ยงบางช่วง) ดูจาก risk_horizons อย่างเดียวก็รู้
-  // ตอนนี้ api_notifications() ส่งแถวที่ระดับเปลี่ยนหรือแนวโน้มดีขึ้นมาด้วยแม้จะไม่เสี่ยง
+  // แถวที่มาถึงตรงนี้อาจเป็นแถวที่ระดับเปลี่ยนหรือแนวโน้มดีขึ้นโดยไม่เสี่ยง
   // จึงต้องเช็ค current_at_risk ตรงๆ แทนการดูว่า risk_horizons ว่างไหม
   if (item.risk_horizons.length === 24) {
     headline = t('คาดว่า PM2.5 จะอยู่ในระดับสูงตลอด 24 ชั่วโมงข้างหน้า')
@@ -374,7 +367,6 @@ export function summarizeHistoryItem(item) {
     const base = parseThaiDateTime(item.recorded_at_th)
     ranges = groupConsecutive(item.risk_horizons).map(([start, end]) => formatRange(base, start, end))
     // {n} คือจำนวนป้ายช่วงเวลา (ชั่วโมงที่ติดกันนับเป็น 1 ช่วง) ไม่ใช่จำนวนชั่วโมง
-    // เดิมนับชั่วโมง หัวข้อเลยบอก "12 ช่วงเวลา" แต่มีป้ายแค่ 3 ใบ
     headline = t('ควรระวังฝุ่น {n} ช่วงเวลาในอีก 24 ชม. ข้างหน้า', { n: ranges.length })
   } else if (item.current_at_risk) {
     headline = t('PM2.5 ปัจจุบันสูง ({pm} µg/m³)', { pm: item.latest_pm25 })
@@ -507,12 +499,9 @@ export async function unsubscribeFromPush() {
   })
 }
 
-// เช็คว่าสมัครไว้แล้วหรือยัง ใช้ตอน PushPrompt.vue mount เพื่อเลือกว่าจะแสดงปุ่มเปิดหรือปิดการแจ้งเตือน
-//
-// ใช้ getRegistration() แทน `serviceWorker.ready` เพราะ `.ready` จะ resolve ก็ต่อเมื่อมี service worker ทำงานอยู่
-// ถ้าไม่เคย register เลย (เช่นรัน `npm run dev` ซึ่งไม่ได้เปิด devOptions ของ vite-plugin-pwa)
-// มันจะค้างไปตลอดและไม่ reject ด้วย PushPrompt.vue เลยค้างที่ 'checking' และการ์ดไม่ขึ้น
-// getRegistration() ตอบทันที (undefined ถ้ายังไม่มี) จึงไม่ค้าง
+// เช็คว่าสมัครไว้แล้วหรือยัง ใช้ตอน PushPrompt.vue mount เพื่อเลือกว่าจะแสดงปุ่มเปิดหรือปิด
+// ใช้ getRegistration() ที่ตอบทันที แทน `serviceWorker.ready` ซึ่งค้างตลอดถ้าไม่มี service worker
+// (เช่น `npm run dev`) ทำให้ PushPrompt.vue ค้างที่ 'checking'
 export async function getExistingPushSubscription() {
   if (!('serviceWorker' in navigator)) return null
   const registration = await navigator.serviceWorker.getRegistration()

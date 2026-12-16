@@ -253,7 +253,7 @@ def m3i_diurnal(F):
 
 
 def m4_spatial(F, base=None):
-    """trailing: x(t0) + IDW-delta ของเพื่อนบ้าน; ไม่มีเพื่อนบ้าน -> เรียกผู้ใช้ให้ fallback (คืน NaN)"""
+    """trailing: x(t0) + IDW-delta ของเพื่อนบ้าน; ไม่มีเพื่อนบ้าน -> คืน NaN ให้ผู้เรียก fallback เอง"""
     return np.where(F["has_nb"], F["x0"] + F["dnb"], np.nan)
 
 

@@ -1,4 +1,4 @@
-"""ทดสอบคำเตือนฝุ่นสูงแบบรวม risk_alert_for() + risk_alert_text_th() + ข้อความ push (app.py, CHANGELOG 272)
+"""ทดสอบคำเตือนฝุ่นสูงแบบรวม risk_alert_for() + risk_alert_text_th() + ข้อความ push (app.py)
 ไม่แตะ DB ไม่เรียก API ภายนอก — รัน: python tests/manual/test_risk_alert.py
 """
 import os
@@ -32,22 +32,22 @@ def main():
     a = app.risk_alert_for(True, [5, 6], t)
     check("เกินตอนนี้ แต่ชั่วโมงหน้าไม่เกิน -> now, until None", a["now"] and a["until_horizon"] is None)
     title, sub = app.risk_alert_text_th(a, "ทั่วไป")
-    check("  ข้อความ: 'คาดว่าจะลดลงภายในชั่วโมงหน้า'", sub == "คาดว่าจะลดลงภายในชั่วโมงหน้า · หลังจากนั้นยังมีอีก 1 ช่วง")
+    check("  ข้อความ: 'คาดว่าจะลดลงภายในชั่วโมงหน้า'", sub == "คาดว่าจะลดลงภายในชั่วโมงหน้า หลังจากนั้นยังมีอีก 1 ช่วง")
 
     a = app.risk_alert_for(True, [1, 2, 3, 7, 8], t)
     check("เกินตอนนี้ + h1-3 ติดกัน -> until = 3 (ไม่นับช่วงหลังที่ขาดตอน)", a["until_horizon"] == 3 and a["until_display_time"] == "19:00")
     title, sub = app.risk_alert_text_th(a, "มีโรคประจำตัว")
     check("  หัวข้อ: 'ผู้มีโรคประจำตัว ควรระวังฝุ่นตอนนี้'", title == "ผู้มีโรคประจำตัว ควรระวังฝุ่นตอนนี้")
-    check("  บรรทัดรอง: 'ไปจนถึงประมาณ 19:00 น.'", sub == "คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ วันนี้ 19:00 น. · หลังจากนั้นยังมีอีก 1 ช่วง")
+    check("  บรรทัดรอง: 'ไปจนถึงประมาณ 19:00 น.'", sub == "คาดว่าจะสูงแบบนี้ไปจนถึงประมาณ วันนี้ 19:00 น. หลังจากนั้นยังมีอีก 1 ช่วง")
 
     a = app.risk_alert_for(False, [2, 3, 4, 10], t)
     check("ยังไม่เกิน จะเกิน h2 ถึง h4 -> start 2, until 4", (a["now"], a["start_horizon"], a["until_horizon"]) == (False, 2, 4))
     title, sub = app.risk_alert_text_th(a, "เด็ก-ผู้สูงอายุ")
     check("  หัวข้อ: 'เด็กและผู้สูงอายุ ควรระวังฝุ่นช่วง 18:00–20:00 น.'",
           title == "เด็กและผู้สูงอายุ ควรระวังฝุ่นช่วง วันนี้ 18:00–20:00 น.")
-    check("  บรรทัดรอง: 'ฝุ่นจะสูงอยู่ประมาณ 3 ชั่วโมง' (ไม่มีคำว่า 'แบบนี้')", sub == "ฝุ่นจะสูงอยู่ประมาณ 3 ชั่วโมง · หลังจากนั้นยังมีอีก 1 ช่วง")
+    check("  บรรทัดรอง: 'ฝุ่นจะสูงอยู่ประมาณ 3 ชั่วโมง' (ไม่มีคำว่า 'แบบนี้')", sub == "ฝุ่นจะสูงอยู่ประมาณ 3 ชั่วโมง หลังจากนั้นยังมีอีก 1 ช่วง")
 
-    # CHANGELOG 302: เกินแค่ชั่วโมงเดียว เดิมได้ "ตั้งแต่ 22:00 ... ไปจนถึง 22:00"
+    # เกินแค่ชั่วโมงเดียว ต้องไม่ได้ข้อความแบบ "ตั้งแต่ 22:00 ... ไปจนถึง 22:00"
     a = app.risk_alert_for(False, [6], t)
     title, sub = app.risk_alert_text_th(a, "เด็ก-ผู้สูงอายุ")
     check("ยังไม่เกิน จะเกินแค่ h6 -> 'ช่วง 22:00 น.' / 'ประมาณ 1 ชั่วโมง'",
@@ -62,7 +62,7 @@ def main():
     check("ยังไม่เกิน จะเกินแค่ h24 -> ไม่บอกว่า 'ตลอด 24 ชม.'",
           "ตลอด" not in "".join(app.risk_alert_text_th(a, "ทั่วไป")))
 
-    # CHANGELOG 303: ช่วงเสี่ยงอื่นหลังช่วงแรก (t: horizon h -> 16+h นาฬิกา ข้ามเที่ยงคืนที่ h=8)
+    # ช่วงเสี่ยงอื่นหลังช่วงแรก (t: horizon h -> 16+h นาฬิกา ข้ามเที่ยงคืนที่ h=8)
     a = app.risk_alert_for(False, [4, 6, 7, 8, 9, 17], t)
     lp = a["later_periods"]
     check("later_periods: ไม่รวมช่วงแรก มี 2 ช่วง", len(lp) == 2)
@@ -71,13 +71,13 @@ def main():
     check("  ช่วง 09:00 ชั่วโมงเดียว พรุ่งนี้",
           lp[1] == {"start_display_time": "09:00", "end_display_time": None, "start_tomorrow": True, "end_tomorrow": True})
     _, sub = app.risk_alert_text_th(a, "ทั่วไป")
-    check("  push ต่อท้าย 'หลังจากนั้นยังมีอีก 2 ช่วง'", sub == "ฝุ่นจะสูงอยู่ประมาณ 1 ชั่วโมง · หลังจากนั้นยังมีอีก 2 ช่วง")
+    check("  push ต่อท้าย 'หลังจากนั้นยังมีอีก 2 ช่วง'", sub == "ฝุ่นจะสูงอยู่ประมาณ 1 ชั่วโมง หลังจากนั้นยังมีอีก 2 ช่วง")
     a = app.risk_alert_for(True, [1, 2, 5], t)
     check("เกินตอนนี้ ถึง h2 แล้วมี h5 -> later 1 ช่วง",
           len(a["later_periods"]) == 1 and a["later_periods"][0]["start_display_time"] == "21:00")
     check("ช่วงเดียว -> later_periods ว่าง", app.risk_alert_for(False, [3, 4], t)["later_periods"] == [])
 
-    # ช่วงแรกข้ามวัน: หัวข้อต้องบอก "พรุ่งนี้" (เดิมขึ้น "ช่วง 16:00 น." ตอน 22:00 ไม่รู้ว่าวันไหน)
+    # ช่วงแรกข้ามวัน: หัวข้อต้องบอก "พรุ่งนี้" ไม่งั้นผู้ใช้ไม่รู้ว่าเป็นของวันไหน
     a = app.risk_alert_for(False, [10], t)  # 02:00 พรุ่งนี้
     check("ช่วงแรกชั่วโมงเดียวพรุ่งนี้ -> 'ช่วง พรุ่งนี้ 02:00 น.'",
           a["start_tomorrow"] and app.risk_alert_text_th(a, "มีโรคประจำตัว")[0] == "ผู้มีโรคประจำตัว ควรระวังฝุ่นช่วง พรุ่งนี้ 02:00 น.")
@@ -107,14 +107,14 @@ def main():
     _, body = app._push_payload_for("imminent", "ทั่วไป", None, 1, 38.2, "18:00", 30.0, None, None)
     check("push imminent ไม่ใช้คำว่า 'เกณฑ์'", "เกณฑ์" not in body and "18:00 น." in body)
 
-    # CHANGELOG 275: push imminent ครั้งเดียวต่อช่วง และไม่ส่งถ้าฝุ่นเกินอยู่แล้ว
+    # push imminent ครั้งเดียวต่อช่วง และไม่ส่งถ้าฝุ่นเกินอยู่แล้ว
     iv = app._push_imminent_value
     check("ช่วงเสี่ยงยังไกล -> ไม่ส่ง imminent", iv(False, False) is None)
     check("อีก <= 2 ชม. จะเกิน -> imminent 'active'", iv(False, True) == "active")
     check("ค่าเดียวกันไม่ว่าจะอีก 2 หรือ 1 ชม. -> dedup ไม่ส่งซ้ำ", iv(False, True) == iv(False, True))
     check("เกินอยู่แล้วตอนนี้ -> ไม่ส่ง imminent (threshold ครอบคลุม)", iv(True, True) is None)
 
-    # CHANGELOG 281: imminent ซ้ำกับ threshold ที่เพิ่งส่งครั้งแรกในรอบเดียวกัน
+    # imminent ซ้ำกับ threshold ที่เพิ่งส่งครั้งแรกในรอบเดียวกัน
     ir = app._imminent_redundant
     check("threshold เพิ่งเริ่มรอบนี้ -> imminent ซ้ำ", ir(None, "active") is True)
     check("threshold ส่งไปตั้งแต่รอบก่อน -> imminent ไม่ซ้ำ (ส่งได้)", ir("active", "active") is False)

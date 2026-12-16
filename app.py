@@ -47,11 +47,9 @@ PROVINCE_REGISTRY_PATH = "data/province_station_registry.json"
 
 USE_TIMESTAMP_OFFSET = True
 OFFSET_FUTURE_TOLERANCE_H = 1
-# OpenAQ ใช้ period.datetimeFrom (ต้นชั่วโมง) เป็น datetime_utc ทั้งระบบ ห้ามเปลี่ยน เพราะตอนเทรนก็ใช้แบบนี้
-# แต่ค่าของจุดนั้นคือค่าเฉลี่ย 24 ชม. ที่จบตอน datetimeTo ซึ่งช้ากว่า 1 ชม. เว็บ explore.openaq.org ก็ติดป้าย
-# แบบนั้น เทียบแล้วค่าเดียวกัน เราติด 18:00 เว็บเขาติด 19:00
-# ค่านี้ใช้แค่ตอนแปลงเป็นเวลาที่โชว์ผู้ใช้ (build_hourly_timeline(), get_forecast()) ห้ามเอาไปปรับ latest_time
-# ที่ใช้สร้าง feature, ลง DB หรือ backfill ไม่งั้นข้อมูลตอนใช้งานจะไม่ตรงกับตอนเทรน
+# เวลาภายในระบบ (datetime_utc) ใช้ต้นชั่วโมงของ OpenAQ (datetimeFrom) เหมือนตอนเทรน
+# แต่ค่าแต่ละจุดเป็นค่าเฉลี่ยที่จบตอนท้ายชั่วโมง จึงบวกค่านี้ (1 ชม.) เฉพาะตอนแสดงเวลาให้ผู้ใช้
+# ห้ามบวกกับเวลาที่ใช้สร้าง feature, ลง DB หรือ backfill ไม่งั้นข้อมูลตอนใช้งานจะเลื่อนไม่ตรงกับตอนเทรน
 OPENAQ_DISPLAY_LABEL_SHIFT_H = 1
 HIGH_POLLUTION_THRESHOLD = 37.5  # ค่าเดียวกันทุกจังหวัด (มาตรฐาน คพ. ไม่ใช่ค่าที่ผูกกับโมเดล)
 # ต้องรัน `npm run build` ใน frontend/ ก่อน โฟลเดอร์นี้ถึงจะมี
@@ -61,7 +59,7 @@ SIGMA_CRITICAL = 0.3
 EXPLORATION_RATE = 0.2
 MIN_R2_PAIRS = 15
 
-CONFORMAL_ALPHA = 0.10  
+CONFORMAL_ALPHA = 0.10
 
 
 # ===== .env / Database config =====
@@ -82,10 +80,10 @@ def _load_env():
 
 
 _ENV = _load_env()
-# ไม่บังคับแล้ว (CHANGELOG 338) สรุปวันนี้ใช้ Local LLM ได้โดยไม่มีคีย์ ไม่มีคีย์ = _gemini_client เป็น None
+# ไม่บังคับ: ถ้าไม่มีคีย์ _gemini_client จะเป็น None และสรุปวันนี้ใช้ Local LLM แทนได้
 GEMINI_KEY = _ENV.get("GEMINI_KEY")
-SECRET_KEY = _ENV["SECRET_KEY"]  
-OPENAQ_KEY = _ENV["OPENAQ_KEY"]  
+SECRET_KEY = _ENV["SECRET_KEY"]
+OPENAQ_KEY = _ENV["OPENAQ_KEY"]
 OPENAQ_HEADERS = {"X-API-Key": OPENAQ_KEY}
 
 FIRMS_KEY = _ENV.get("FIRMS_KEY")
@@ -95,7 +93,7 @@ VAPID_PUBLIC_KEY = _ENV["VAPID_PUBLIC_KEY"]
 VAPID_CLAIMS_SUB = _ENV["VAPID_CLAIMS_SUB"]
 
 
-# PostgreSQL (เดิมเป็น SQLite) get_db_connection() เปิด connection ใหม่ทุกครั้งที่เรียก
+# PostgreSQL: get_db_connection() เปิด connection ใหม่ทุกครั้งที่เรียก
 POSTGRES_HOST = _ENV["POSTGRES_HOST"]
 POSTGRES_PORT = _ENV["POSTGRES_PORT"]
 POSTGRES_DB = _ENV["POSTGRES_DB"]
@@ -120,7 +118,7 @@ CORS(app)
 app.config["SECRET_KEY"] = SECRET_KEY
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = False 
+app.config["SESSION_COOKIE_SECURE"] = False
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
 # ทะเบียน 20 จังหวัด (เทรน 17 + zero-shot 3) สร้างจาก scripts/data/build_province_registry.py
@@ -157,8 +155,8 @@ CONFORMAL_QHAT = {
 
 USE_TARGET_IMPUTATION = True
 IMPUTATION_CONFIG_PATH = "models/imputation_h_lite_20260924_204956.json"
-IMPUTATION_MIN_K = 3   
-IMPUTATION_MAX_K = 48  
+IMPUTATION_MIN_K = 3
+IMPUTATION_MAX_K = 48
 
 # ===== ตัววัดเวลาแต่ละขั้นของ get_forecast() =====
 # ปิดไว้เป็นค่าเริ่มต้น เปิดเมื่ออยากดู log [timing] หาจุดที่ช้า
@@ -167,13 +165,16 @@ DEBUG_TIMING = False
 # ===== ทางสำรองเมื่อดึง OpenAQ / Open-Meteo ไม่ได้ =====
 
 USE_INPUT_FALLBACK = True
-WEATHER_TTL_S = 600                 
-WEATHER_CACHE_MAX_AGE_H = 2        
+WEATHER_TTL_S = 600
+WEATHER_CACHE_MAX_AGE_H = 2
 WEATHER_CLIMATOLOGY_PATH = "models/weather_climatology_20260924_211741.json"
-TARGET_FALLBACK_MAX_AGE_S = 6 * 3600  
+TARGET_FALLBACK_MAX_AGE_S = 6 * 3600
 SERIES_DISK_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtime_cache")
 
-RISK_GROUP_THRESHOLD_OFFSET = {"ทั่วไป": 0.0, "เด็ก-ผู้สูงอายุ": -10.0, "มีโรคประจำตัว": -10.0}
+# เกณฑ์ตามประกาศกรมควบคุมมลพิษ เรื่อง ดัชนีคุณภาพอากาศของประเทศไทย พ.ศ. 2566
+# ประชาชนทั่วไปเริ่มต้องใส่หน้ากากที่ระดับส้ม (37.6) ประชาชนกลุ่มเสี่ยงเริ่มที่ระดับเหลือง (25.1)
+# ประกาศถือกลุ่มเสี่ยงทุกกลุ่มเป็นกลุ่มเดียว จึงใช้ค่าเดียวกัน (37.5 - 12.5 = 25.0)
+RISK_GROUP_THRESHOLD_OFFSET = {"ทั่วไป": 0.0, "เด็ก-ผู้สูงอายุ": -12.5, "มีโรคประจำตัว": -12.5}
 
 ACTIVITY_INTENSITY_OFFSET = {"เบา": 0.0, "ปานกลาง": -5.0, "หนัก": -10.0}
 
@@ -181,7 +182,7 @@ RISK_SCORE_BREAKPOINTS = [(0, 0), (15, 20), (25, 40), (37.5, 60), (75, 80), (150
 
 
 def effective_threshold_for(risk_group):
-    
+
     return HIGH_POLLUTION_THRESHOLD + RISK_GROUP_THRESHOLD_OFFSET.get(risk_group, 0.0)
 
 
@@ -195,8 +196,8 @@ def is_current_at_risk(latest_pm25, risk_group):
     return bool(latest_pm25 > effective_threshold_for(risk_group))
 
 
-# ใกล้ถึงช่วงเสี่ยงแล้ว: risk_horizons บอกแค่ว่ามีช่วงเสี่ยงสักจุดใน 24 ชม. ซึ่งกว้างไป
-# ค่านี้บอกว่าช่วงเสี่ยงที่ใกล้ที่สุดต้องอยู่ภายในกี่ชั่วโมงถึงจะเตือน
+# เตือน "ใกล้ถึงช่วงเสี่ยงแล้ว" เมื่อชั่วโมงเสี่ยงที่ใกล้ที่สุดอยู่ภายในกี่ชั่วโมงข้างหน้า
+# แยกจาก risk_horizons ซึ่งบอกแค่ว่ามีช่วงเสี่ยงสักจุดใน 24 ชม.
 IMMINENT_HORIZON_H = 2
 
 
@@ -205,10 +206,10 @@ ACTIVE_HOURS_END_TH = 20
 
 
 def find_best_time(forecast):
-    """ชั่วโมงที่ค่าพยากรณ์ต่ำที่สุดใน 24 ชม. ข้างหน้า ดูเฉพาะ 06:00-20:00 ถ้าไม่มีชั่วโมงในช่วงนี้เลยใช้ทั้งหมด
+    """ชั่วโมงที่ค่าพยากรณ์ต่ำที่สุดใน 24 ชม. ข้างหน้า เฉพาะ 06:00-20:00 (ไม่มีชั่วโมงในช่วงนี้เลยใช้ทั้งหมด)
 
-    คัดช่วงเวลาด้วย display_hour_thai (เวลาที่ผู้ใช้เห็น) ไม่ใช่ hour_thai ดิบ ซึ่งช้ากว่า 1 ชม.
-    ถ้าใช้ hour_thai ชั่วโมงที่ผู้ใช้เห็นเป็น 21:00 จะหลุดเข้ามาในช่วง 06:00-20:00 ด้วย"""
+    คัดด้วย display_hour_thai (เวลาที่ผู้ใช้เห็น) ไม่ใช่ hour_thai ซึ่งน้อยกว่า 1 ชม.
+    ไม่งั้นจุดที่โชว์เป็น 21:00 จะหลุดเข้ามาในช่วงนี้ด้วย"""
     active_hours = [f for f in forecast if ACTIVE_HOURS_START_TH <= f["display_hour_thai"] <= ACTIVE_HOURS_END_TH]
     return min(active_hours or forecast, key=lambda x: x["pm25"])
 
@@ -223,15 +224,13 @@ DAILY_TREND_PERIODS = (
 
 
 def classify_daily_trend(forecast, flat_threshold_ugm3=3.0):
-    """ดูว่าช่วงไหนของวันฝุ่นสูงหรือต่ำกว่าช่วงอื่นชัดที่สุด
+    """หาช่วงของวันที่ฝุ่นสูงหรือต่ำกว่าช่วงอื่นชัดที่สุด
 
-    แบ่งค่าพยากรณ์ 24 ชม. ตามช่วงเวลาของวัน แล้วเอาค่าเฉลี่ยแต่ละช่วงไปเทียบกับค่าเฉลี่ยของช่วงที่เหลือ
-    ที่ไม่เทียบกับค่าเฉลี่ยทั้งวัน เพราะช่วงเย็น-กลางคืนยาว 12 ชม. เท่ากับเช้ากับบ่ายรวมกัน ถ้าเอาไปเทียบกับ
-    ค่าเฉลี่ยทั้งวันซึ่งมีตัวมันเองอยู่ครึ่งหนึ่ง ช่วงนี้จะไม่มีวันชนะช่วง 6 ชม. ได้เลย
+    เทียบค่าเฉลี่ยของแต่ละช่วงกับค่าเฉลี่ยของช่วงที่เหลือ ไม่ใช่กับค่าเฉลี่ยทั้งวัน เพราะช่วงเย็น-กลางคืนยาว 12 ชม.
+    เป็นครึ่งหนึ่งของค่าเฉลี่ยทั้งวัน ถ้าเทียบแบบนั้น ส่วนต่างของช่วงนี้จะถูกหารครึ่ง เสียเปรียบช่วง 6 ชม.
 
-    คืน (direction, period_label) โดย direction เป็น "flat", "up" หรือ "down" ส่วน period_label คือชื่อช่วง
-    ที่ต่างมากที่สุด (None ถ้า flat) ค่านี้ใช้ทั้งตอนเขียน prompt ให้ Gemini และตอนตรวจว่า Gemini ไม่ได้พูด
-    สวนทาง สองที่นี้ต้องเรียกด้วยข้อมูลชุดเดียวกัน"""
+    คืน (direction, period_label): direction เป็น "flat", "up" หรือ "down" ส่วน period_label คือช่วงที่ต่างมากที่สุด
+    (None ถ้า flat) ใช้ทั้งตอนเขียน prompt และตอนตรวจว่าข้อความไม่พูดสวนทาง จึงต้องเรียกด้วยข้อมูลชุดเดียวกัน"""
 
     deviations = []
     for label, hours in DAILY_TREND_PERIODS:
@@ -255,12 +254,11 @@ _THAI_MONTHS_ABBR = ("ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.
 
 
 def trend_day_info(base_time_utc, trend_period):
-    """ช่วงเวลาของแนวโน้ม (classify_daily_trend) ตกวันไหน คืน {"rel": "today"|"tomorrow", "date": "YYYY-MM-DD"}
+    """ช่วงเวลาของแนวโน้มตกวันไหน คืน {"rel": "today"|"tomorrow", "date": "YYYY-MM-DD"}
 
-    พยากรณ์ครอบคลุม 24 ชม. ถัดจากเวลาข้อมูลล่าสุด (base_time_utc = latest_time = recorded_at_utc) ช่วง "บ่าย"
-    ที่พยากรณ์ตอน 16:00 จึงเป็นบ่ายพรุ่งนี้ แต่ข้อความเดิมบอกแค่ "ช่วงบ่าย" อ่านตอนเย็นแล้วเข้าใจว่าบ่ายวันนี้
-    (CHANGELOG 340) ใช้เวลาแสดงผล (+OPENAQ_DISPLAY_LABEL_SHIFT_H) แบบเดียวกับ display_hour_thai ช่วงที่คร่อม
-    สองวันเลือกวันที่มีชั่วโมงในช่วงนั้นมากกว่า เท่ากันเลือกวันแรก "วันนี้/พรุ่งนี้" เทียบกับวันของเวลาพยากรณ์"""
+    พยากรณ์ครอบคลุม 24 ชม. ถัดจาก base_time_utc ช่วง "บ่าย" ที่พยากรณ์ตอน 16:00 จึงเป็นบ่ายพรุ่งนี้
+    ใช้เวลาแสดงผลแบบเดียวกับ display_hour_thai ช่วงที่คร่อมสองวันเลือกวันที่มีชั่วโมงในช่วงนั้นมากกว่า
+    (เท่ากันเลือกวันแรก)"""
     hours = dict(DAILY_TREND_PERIODS).get(trend_period)
     if hours is None or base_time_utc is None:
         return None
@@ -282,7 +280,7 @@ def trend_day_info(base_time_utc, trend_period):
 
 
 def trend_day_text_th(info):
-    """ "พรุ่งนี้ (11 ธ.ค.)" ต้องตรงกับ formatTrendDay ใน frontend/src/notifications.js"""
+    """ข้อความบอกวันของแนวโน้ม เช่น "พรุ่งนี้ (11 ธ.ค.)" ต้องตรงกับ formatTrendDay ใน frontend/src/notifications.js"""
     if not info:
         return ""
     d = pd.Timestamp(info["date"])
@@ -304,10 +302,10 @@ def trend_period_horizons(base_time_utc, trend_period):
 
 
 def trend_period_at_risk(base_time_utc, trend_period, risk_horizons):
-    """ช่วงที่ "ฝุ่นจะลดลง" ยังมีชั่วโมงที่เกินเกณฑ์ของกลุ่มเสี่ยงอยู่ไหม (CHANGELOG 341)
-    แนวโน้มเทียบกับช่วงอื่นของวัน ไม่ได้เทียบกับเกณฑ์ ขอนแก่น 10 ธ.ค. บ่ายพรุ่งนี้ ~40-43 ช่วงอื่น ~47
-    การ์ดเขียวบอก "ฝุ่นจะลดลง" อยู่ใต้การ์ด "ควรระวังฝุ่นตลอด 24 ชม." อ่านแล้วขัดกัน ใช้ risk_horizons ชุดเดียวกับ
-    คำเตือน การ์ดสองใบจึงไม่ขัดกัน"""
+    """ช่วงที่ "ฝุ่นจะลดลง" ยังมีชั่วโมงที่เกินเกณฑ์ของกลุ่มเสี่ยงอยู่ไหม
+
+    แนวโน้มเทียบกับช่วงอื่นของวัน ไม่ได้เทียบกับเกณฑ์ ช่วงที่ลดลงจึงอาจยังเกินเกณฑ์อยู่
+    ใช้ risk_horizons ชุดเดียวกับคำเตือน ข้อความแนวโน้มจะได้ไม่ขัดกับคำเตือน"""
     if not risk_horizons:
         return False
     at_risk = set(risk_horizons)
@@ -341,13 +339,13 @@ def compute_risk_score(pm25, risk_group, activity):
 # ===== Dynamic Routing =====
 
 def compute_missing_ratio(feature_row):
-  
+
     n_missing = int(feature_row[FEATURE_COLS].isna().sum().sum())
     return n_missing / len(FEATURE_COLS)
 
 
 def compute_rolling_r2(model_name, horizon, province, N=24):
-  
+
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
@@ -374,7 +372,7 @@ ROLLING_R2_MODELS = (MODEL_XGB, MODEL_LGB)
 
 
 def fetch_rolling_r2_lookup(province, N=24):
-   
+
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
@@ -410,7 +408,7 @@ def fetch_rolling_r2_lookup(province, N=24):
 
 
 def select_model(feature_row, horizon, province, r2_lookup, force_naive=False):
-    
+
     if force_naive or compute_missing_ratio(feature_row) > SIGMA_CRITICAL:
         return MODEL_NAIVE
 
@@ -428,7 +426,7 @@ def select_model(feature_row, horizon, province, r2_lookup, force_naive=False):
 
 
 # ===== Database schema =====
-# init_db() สร้างแค่ตารางพื้นฐาน คอลัมน์ที่เพิ่มทีหลัง (role, home_province, province, pm25_lo/hi)
+# init_db() สร้างแค่ตารางพื้นฐาน คอลัมน์ที่เพิ่มทีหลัง (เช่น role, home_province, province, pm25_lo/hi)
 # อยู่ในฟังก์ชัน migrate_* ข้างล่าง ซึ่งรัน ALTER TABLE ... ADD COLUMN IF NOT EXISTS ทุกครั้งที่แอปเริ่ม
 # ต้องแยกแบบนี้เพราะ DB จริงมีตารางอยู่แล้ว ใส่คอลัมน์ใหม่ใน CREATE TABLE IF NOT EXISTS จะไม่มีผล
 
@@ -462,8 +460,8 @@ def init_db():
         )
     """)
 
-    # สรุปวันนี้ฉบับ Local LLM (CHANGELOG 338) สร้างคู่กับฉบับหลักทุกวันไว้เทียบกัน แยกตารางจาก daily_nlg_log
-    # จะได้ไม่ต้องแก้ UNIQUE เดิม และแถวเก่า/งานวัดผลที่อ่าน daily_nlg_log ไม่ปนกับข้อความ local
+    # สรุปวันนี้ฉบับ Local LLM เก็บคู่กับฉบับ Gemini ไว้เปรียบเทียบ แยกจาก daily_nlg_log
+    # จะได้ไม่ต้องแก้ UNIQUE เดิม และข้อความสองฉบับไม่ปนกัน
     cur.execute("""
         CREATE TABLE IF NOT EXISTS daily_nlg_local_log (
             id SERIAL PRIMARY KEY,
@@ -681,8 +679,8 @@ class _CircuitBreaker:
 
     def __init__(self, name, threshold, cooldown_s, probe_after_open=False):
         self.name, self.threshold, self.cooldown_s = name, threshold, cooldown_s
-        # probe_after_open: พอพักครบแล้ว ครั้งแรกที่ลองถ้ายังล้มเหลวให้เปิดวงจรอีกรอบทันที
-        # ไม่ต้องรอล้มเหลวครบ threshold ใหม่ (สำเร็จเมื่อไหร่ success() รีเซ็ตเป็น 0 ตามเดิม)
+        # probe_after_open: พอพักครบแล้ว ถ้าครั้งแรกที่ลองยังล้มเหลว ให้เปิดวงจรอีกรอบทันที
+        # ไม่ต้องรอล้มเหลวครบ threshold ใหม่ (สำเร็จเมื่อไหร่ success() รีเซ็ตตัวนับเป็น 0)
         self.probe_after_open = probe_after_open
         self._fails, self._open_until = 0, 0.0
 
@@ -700,15 +698,14 @@ class _CircuitBreaker:
             print(f"[{self.name}] ล้มเหลวต่อเนื่อง {self.threshold} ครั้ง — พักการเรียก {self.cooldown_s}s ใช้ cache/ทางสำรองแทน")
 
 
-# OpenAQ (CHANGELOG 345): เดิม 5 ครั้ง/60s แต่นับ 1 ครั้งต่อการดึง 1 ชุดที่กินเวลา ~140s ตอนล่ม (11 ธ.ค. ตอบ 500 หลัง ~17s)
-# กว่าวงจรจะเปิดหน้าพยากรณ์ค้าง 2-5 นาที การล้มเหลว 1 ชุด = /measurements และ /hours พลาดทั้งคู่ จึงเปิดที่ 2 ชุด
-# (ไม่ใช้ 1 เพราะเซนเซอร์ตัวเดียวเสียจะพาทุกจังหวัดหยุดดึงไป 5 นาที) ระหว่างพักใช้ cache ≤6 ชม. ซึ่งไม่ลง prediction_log อยู่แล้ว
+# OpenAQ: นับล้มเหลว 1 ครั้งเมื่อ /measurements และ /hours พลาดทั้งคู่ ครบ 2 ครั้งเปิดวงจรพัก 5 นาที
+# ไม่ตั้งไว้ที่ 1 ครั้ง เพราะเซนเซอร์ตัวเดียวเสียจะพาทุกจังหวัดหยุดดึง ระหว่างพักใช้ cache ไม่เกิน 6 ชม. แทน
 _OPENAQ_BREAKER = _CircuitBreaker("openaq", threshold=2, cooldown_s=300, probe_after_open=True)
 _WEATHER_BREAKER = _CircuitBreaker("open-meteo", threshold=5, cooldown_s=60)
 
-# งบเวลาการดึง PM2.5 ของจังหวัดเดียวสำหรับหน้าพยากรณ์ (CHANGELOG 345) ใช้เฉพาะ fetch_series_from_openaq() ตอนเปิดทางสำรอง
-# ตอนปกติ OpenAQ ตอบ 1-2.5s (เช็ก 11 ธ.ค.) งบ /measurements 12s จึงยังลองซ้ำได้ 2-3 ครั้งตอนสะดุดแป๊บเดียว
-# เวลาที่เหลือจนครบ 20s ยกให้ /hours หน้าย้อนหลังไม่ใช้งบนี้ (deadline=None ทำเหมือนเดิม)
+# งบเวลาดึง PM2.5 ของ 1 จังหวัดสำหรับหน้าพยากรณ์ ใช้ใน fetch_series_from_openaq() เมื่อ USE_INPUT_FALLBACK เปิดอยู่
+# ตอนปกติ OpenAQ ตอบใน 1-2.5 วินาที /measurements ได้ 12 วินาทีจึงยังลองซ้ำได้ 2-3 ครั้ง
+# เวลาที่เหลือจนครบ 20 วินาทียกให้ /hours หน้าย้อนหลังไม่ใช้งบนี้ (deadline=None)
 OPENAQ_SERIES_BUDGET_S = 20
 OPENAQ_MEASUREMENTS_BUDGET_S = 12
 OPENAQ_MIN_ATTEMPT_S = 3  # เวลาเหลือน้อยกว่านี้ไม่ยิงใหม่ (ยิงไปก็ไม่ทันได้คำตอบ)
@@ -717,10 +714,9 @@ OPENAQ_MIN_ATTEMPT_S = 3  # เวลาเหลือน้อยกว่า�
 def _openaq_get(kind, sensor_id, params, attempts, timeout=15, deadline=None):
     """เรียก OpenAQ /v3/sensors/{id}/{kind}
 
-    ถ้าเจอ 429, 5xx หรือเน็ตหลุด จะรอแล้วลองใหม่ ส่วน 4xx อื่นโยน error ทันที
-    ลองครบแล้วยังไม่ได้จะโยน RuntimeError
-    deadline (เวลา time.monotonic()) จำกัดเวลารวม: timeout ของแต่ละครั้งไม่เกินเวลาที่เหลือ และหยุดลองเมื่อเหลือ
-    ไม่ถึง OPENAQ_MIN_ATTEMPT_S หรือเมื่อรอ backoff แล้วจะเลย deadline ไม่ใส่ = ทำเหมือนเดิมทุกอย่าง"""
+    เจอ 429, 5xx หรือเน็ตหลุดจะรอแล้วลองใหม่ ส่วน 4xx อื่นโยน error ทันที ลองครบแล้วยังไม่สำเร็จจะโยน RuntimeError
+    deadline (เวลาแบบ time.monotonic()) จำกัดเวลารวม: timeout แต่ละครั้งไม่เกินเวลาที่เหลือ และหยุดลองเมื่อเหลือ
+    ไม่ถึง OPENAQ_MIN_ATTEMPT_S หรือเมื่อรอก่อนลองใหม่แล้วจะเลย deadline ไม่ใส่ deadline = ไม่จำกัดเวลารวม"""
     _t0 = time.perf_counter() if DEBUG_TIMING else None
     for attempt in range(attempts):
         req_timeout = timeout
@@ -752,17 +748,16 @@ def _openaq_get(kind, sensor_id, params, attempts, timeout=15, deadline=None):
 
 
 # ===== กรองค่า PM2.5 ผิดปกติจากเซนเซอร์แบบ real-time =====
-# False = ทำเหมือนเดิม (ตัดแค่ค่า null ไม่เช็คว่าค่าสมเหตุสมผลไหม) ดู tests/manual/test_outlier_filter.py
+# False = ไม่กรองค่าผิดปกติ: PM2.5 ตัดแค่ค่า null และไม่เช็กช่วงค่าอากาศ
 USE_OUTLIER_FILTER = True
 
 PM25_HARD_MIN = 0.0
-PM25_HARD_MAX = 1500.0  # ดักค่าพังอย่าง -999/9999 ตั้งไว้สูงกว่าค่าจริงสูงสุดที่เคยเจอหลายเท่า
-                         # ค่าจริงสูงสุดคือ 226.4 ที่บึงกาฬ 2026-04-17 05:00 UTC เป็นหมอกควันจริง ไม่ใช่เซนเซอร์เสีย
-                         # ค่านี้ไม่ใช่เพดานของฝุ่นที่เป็นไปได้ เหตุการณ์จริงต้องผ่านด่านนี้ได้เสมอ
-PM25_SPIKE_REVERT_THRESHOLD = 15.0  # ทดสอบกับข้อมูลจริง 20 จังหวัด 363,306 แถว
-                                     # (multiprovince_pm25_features_raw_20260919_172201.csv) ค่า 12-25 ได้ผลเท่ากันหมด
-                                     # เจอแค่ 2 จุดที่ขอนแก่น (2024-06-14 03:00, 2024-08-28 05:00) ขึ้นลงแบบ ~18 -> ~55 -> ~17 ดูเป็นเซนเซอร์เพี้ยน
-                                     # และไม่โดนหมอกควันจริงที่บึงกาฬ (ลดลงช้าๆ ไม่ได้ตกกลับทันที) เลือก 15 เพราะอยู่กลางช่วงที่ผลนิ่ง
+PM25_HARD_MAX = 1500.0  # ดักแค่ค่าพังอย่าง -999/9999 ไม่ใช่เพดานของฝุ่น ค่าจริงต้องผ่านด่านนี้ได้เสมอ
+                         # ค่าจริงสูงสุดที่เคยเจอคือ 226.4 ที่บึงกาฬ 2026-04-17 05:00 UTC (หมอกควันจริง ไม่ใช่เซนเซอร์เสีย)
+PM25_SPIKE_REVERT_THRESHOLD = 15.0  # ค่าที่กระโดดห่างจากทั้งชั่วโมงก่อนและหลังเกินค่านี้ แต่ชั่วโมงก่อนกับหลังใกล้กัน
+                                     # (ขึ้นแล้วตกกลับทันที) ถือเป็นเซนเซอร์เพี้ยน ทดสอบกับข้อมูล 20 จังหวัด 363,306 แถว
+                                     # ค่า 12-25 ได้ผลเท่ากัน: จับได้ 2 จุดที่ขอนแก่น (~18 -> ~55 -> ~17) และไม่โดน
+                                     # หมอกควันจริงที่บึงกาฬ ซึ่งลดลงช้าๆ ไม่ได้ตกกลับทันที เลือก 15 เพราะอยู่กลางช่วงนี้
 PM25_ANCHOR_JUMP_MULTIPLIER = 8.0
 PM25_ANCHOR_JUMP_FLOOR = 150.0
 _OUTLIER_NEIGHBOR_MAX_GAP_H = 2.0
@@ -775,12 +770,13 @@ def _filter_pm25_outliers(df):
     ตั้งใจให้ตัดน้อยไว้ก่อน ไม่แน่ใจก็ปล่อยผ่าน เพราะเป็นระบบเตือนสุขภาพ ตัดฝุ่นที่พุ่งขึ้นจริงทิ้งไป
     เสียหายกว่าปล่อยค่าเพี้ยนหลุดมาบ้าง
 
-    ตรวจ 3 แบบ:
+    ตรวจ 3 แบบ
     1) ค่าอยู่นอกช่วง PM25_HARD_MIN ถึง PM25_HARD_MAX ตรวจทุกแถวรวมแถวล่าสุด
     2) จุดเดียวที่กระโดดแล้วกลับลงมา ตรวจเฉพาะแถวกลางที่มีข้อมูลทั้งก่อนและหลังห่างไม่เกิน 2 ชม.
-       ถ้าต่างจากทั้งสองข้างมาก แต่สองข้างใกล้กันเอง ถือว่าเพี้ยน ถ้าฝุ่นขึ้นจริงมันจะค้างอยู่หลายชั่วโมง
-       ไม่ตกกลับในชั่วโมงถัดไป
-    3) แถวล่าสุดกระโดดสูงผิดปกติ แถวนี้ไม่มีชั่วโมงถัดไปให้เช็ค จึงตัดเฉพาะตอนที่ค่าก่อนหน้ายังต่ำอยู่
+       ถ้าต่างจากทั้งสองข้างเกิน PM25_SPIKE_REVERT_THRESHOLD แต่สองข้างใกล้กันเอง ถือว่าเพี้ยน
+       ถ้าฝุ่นขึ้นจริงมันจะค้างอยู่หลายชั่วโมง ไม่ตกกลับในชั่วโมงถัดไป
+    3) แถวล่าสุดกระโดดสูงผิดปกติ แถวนี้ไม่มีชั่วโมงถัดไปให้เช็ค จึงตัดเฉพาะเมื่อค่าก่อนหน้าต่ำกว่า 150
+       และค่าล่าสุดเกินทั้ง 150 และ 8 เท่าของค่าก่อนหน้า (PM25_ANCHOR_JUMP_FLOOR/MULTIPLIER)
        ถ้าค่าก่อนหน้าก็สูงอยู่แล้ว ถือว่าฝุ่นขึ้นต่อเนื่องจริง
 
     ข้อจำกัด: ค่าที่ผิดแต่ดูไม่แปลก เช่นเซนเซอร์ค้างค่าเดิม หรือคลาดไปไม่มาก จะหลุดผ่านไปได้
@@ -844,7 +840,7 @@ def fetch_recent_pm25_openaq(sensor_id, hours_back=72, offset_hours=0, deadline=
 
 
 def fetch_recent_pm25_openaq_hours(sensor_id, hours_back=72, deadline=None):
-    
+
     end = pd.Timestamp.now(tz="UTC")
     params = {"datetime_from": (end - pd.Timedelta(hours=hours_back)).isoformat(), "datetime_to": end.isoformat(), "limit": 1000}
     r = _openaq_get("hours", sensor_id, params, attempts=3, deadline=deadline)
@@ -892,9 +888,7 @@ WEATHER_REQUIRED_KEYS = ("temperature_2m", "relative_humidity_2m", "wind_speed_1
 
 
 def _open_meteo_get(params, attempts, timeout):
-    """เรียก Open-Meteo forecast API ลองใหม่เมื่อเจอ 429, 5xx หรือเน็ตหลุด
-
-    API นี้ไม่ใช้ key จึง log URL ได้ไม่มีปัญหา"""
+    """เรียก Open-Meteo พร้อม retry (API นี้ไม่ใช้ key จึงพิมพ์ error ที่มี URL ลง log ได้ ต่างจาก OpenAQ/FIRMS)"""
     for attempt in range(attempts):
         try:
             r = requests.get("https://api.open-meteo.com/v1/forecast", params=params, timeout=timeout)
@@ -931,10 +925,10 @@ def _check_weather(w):
                 raise ValueError(f"ค่าสภาพอากาศผิดปกติ: {key}={v} (ช่วงที่เป็นไปได้ {lo}-{hi})")
 
 
-# ฝนใน current เป็นยอด 15 นาที (current มี interval=900) แต่โมเดลฝึกด้วยยอดรายชั่วโมงจาก Archive API
-# วัดแล้วได้ 1/4 ของค่ารายชั่วโมงพอดี (CHANGELOG 323-324) จึงขอฝนรายชั่วโมงไปในคำขอเดียวกัน
-# แล้วใช้ค่าของชั่วโมงที่เพิ่งจบ (ยอดฝนช่วง (H-1, H] ตรงกับความหมายของ archive ที่แถวเวลา H)
-# ไม่คูณ 4 เพราะถ้า Open-Meteo มีโมเดลราย 15 นาทีจริงในภูมิภาคนี้วันหลัง ฝนหนักสั้นๆ จะถูกขยายเกินจริง
+# ค่าฝนที่ได้จาก current เป็นปริมาณฝนแค่ 15 นาที แต่ตอนเทรนโมเดลใช้ปริมาณฝนทั้งชั่วโมง
+# แล้วขอข้อมูลฝนรายชั่วโมงมาด้วย แล้วใช้ปริมาณฝนของชั่วโมงที่เพิ่งจบไป
+# ไม่ใช้วิธีเอาค่า 15 นาทีคูณ 4 เพราะถ้าฝนตกหนักแค่ช่วงสั้นๆ ค่าจะสูงเกินจริง
+# False = ใช้ค่าฝน 15 นาทีตรงๆ
 USE_HOURLY_PRECIPITATION = True
 WEATHER_HOURLY_PRECIP_PARAMS = {"hourly": "precipitation", "past_hours": 3, "forecast_hours": 1}
 
@@ -1004,7 +998,7 @@ def fetch_current_weather_batch(provinces):
 
 
 def _load_weather_climatology():
-    
+
     if not USE_INPUT_FALLBACK:
         return None
     try:
@@ -1025,14 +1019,13 @@ WEATHER_CLIM = _load_weather_climatology()
 _WEATHER_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึงสำเร็จ, dict current weather)
 _WEATHER_LOCK = threading.Lock()
 
-HOURLY_WEATHER_TTL_S = 30 * 60        # รายชั่วโมงไม่ต้องสดเท่าค่าปัจจุบัน แคชไว้กันยิง Open-Meteo ซ้ำ
-                                       # ทุก request (เดิมไม่มีแคช เป็นจุดที่กินโควตามากสุด)
+HOURLY_WEATHER_TTL_S = 30 * 60        # รายชั่วโมงไม่ต้องสดเท่าค่าปัจจุบัน แคชไว้กันยิง Open-Meteo ซ้ำทุก request
 HOURLY_WEATHER_STALE_MAX_AGE_H = 24   # ดึงใหม่ไม่ได้ (เช่นโควตาหมด) ใช้ของเก่าได้ไม่เกินนี้ กราฟจะได้ไม่ว่าง
 _HOURLY_WEATHER_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึงสำเร็จ, dict hourly จาก fetch_hourly_weather_openmeteo)
 
 
 def weather_climatology(province, at=None):
-   
+
     if WEATHER_CLIM is None:
         return None
     t = pd.Timestamp.now(tz="UTC") if at is None else pd.Timestamp(at)
@@ -1064,9 +1057,9 @@ def prefetch_weather_all():
     _log_live_weather(data)
 
 
-# บันทึกค่าอากาศ current ที่ดึงได้ในงานรายชั่วโมงลง CSV (telemetry, gitignored) ไว้เทียบกับข้อมูลที่ใช้ฝึกสอน
-# (Archive API) ด้วย scripts/experiments/weather_skew_previous_runs.py ส่วนที่ 3 (CHANGELOG 323)
-# รูปแบบเดียวกับ scripts/diagnostics/capture_live_weather.py ไม่ยิง API เพิ่ม ใช้ค่าที่ดึงมาอยู่แล้ว
+# บันทึกค่าอากาศที่แอปได้จริงแต่ละชั่วโมงลง CSV (gitignored) ไว้เทียบกับข้อมูลอากาศที่ใช้เทรน
+# ใช้ค่าที่ดึงมาอยู่แล้ว ไม่ยิง API เพิ่ม คอลัมน์เหมือน scripts/diagnostics/capture_live_weather.py
+# วิเคราะห์ด้วย scripts/experiments/weather_skew_previous_runs.py   False = ไม่บันทึก
 LOG_LIVE_WEATHER = True
 LIVE_WEATHER_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "live_weather_capture_log.csv")
 _LIVE_WEATHER_LOG_FIELDS = ["fetched_utc", "current_time_utc", "province_en", *WEATHER_REQUIRED_KEYS]
@@ -1157,11 +1150,10 @@ def haversine_km(lat1, lon1, lat2, lon2):
 
 
 # ===== Air4Thai (กรมควบคุมมลพิษ) =====
-# ค่า "ตอนนี้" ของ Air4Thai สดกว่า OpenAQ มาก วัดที่สถานีขอนแก่นช่วงเดียวกันได้ ~28 นาที เทียบกับ ~2.5 ชม.
-# ใช้แค่แสดงผล (ตัวเลขตอนนี้และจุดตอนนี้บนกราฟ) ห้ามใช้แทน latest_pm25 ที่เป็นฐานของการพยากรณ์
-# เพราะสเกลอาจไม่ตรงกับ OpenAQ ที่โมเดลเทรนมา โปรเจกต์นี้เคยมีชั้นแปลงค่า Air4Thai กับ OpenAQ ตอนทำแค่ขอนแก่น
-# แล้วเลิกไปตอนย้ายมาใช้ OpenAQ ทั้งหมด (ดู Historical note ใน CLAUDE.md) จึงไม่เอากลับมาปนอีก
-AIR4THAI_TTL_S = 10 * 60  # คำขอเดียวได้ทุกสถานีทั่วประเทศ และ Air4Thai อัปเดตรายชั่วโมงอยู่แล้ว ไม่ต้องรีเฟรชถี่
+# ค่า "ตอนนี้" ของ Air4Thai สดกว่า OpenAQ มาก (วัดที่ขอนแก่น ~28 นาที เทียบกับ ~2.5 ชม.)
+# เป็นค่าเฉลี่ย 24 ชม. เหมือน OpenAQ ใช้แค่แสดงผล (ตัวเลขตอนนี้, จุดตอนนี้บนกราฟ, หมุดแผนที่)
+# ห้ามใช้แทน latest_pm25 ที่เป็นฐานของการพยากรณ์ เพราะโมเดลเทรนด้วยข้อมูล OpenAQ
+AIR4THAI_TTL_S = 10 * 60
 _AIR4THAI_BREAKER = _CircuitBreaker("air4thai", threshold=5, cooldown_s=60)
 _AIR4THAI_CACHE = None  # (เวลา monotonic ที่ดึงสำเร็จล่าสุด, {province_en: {"pm25":, "datetime_utc":, "station_id":}})
 _AIR4THAI_LOCK = threading.Lock()
@@ -1172,7 +1164,8 @@ def fetch_air4thai_live_all():
 
     ใช้ getNewAQI_JSON.php ซึ่งคนละตัวกับ getHistoryData.php ใน scripts/legacy/archive_air4thai.py
     เช็คแล้วทั้ง 20 จังหวัดมีสถานีที่พิกัดตรงกันพอดี (ห่าง 0 กม.) น่าจะเพราะทะเบียนจังหวัดสร้างจากพิกัดชุดเดียวกัน
-    ถ้าดึงไม่ได้จะคืน dict ว่าง ไม่โยน error ให้ผู้เรียกไปใช้ OpenAQ แทน"""
+    จังหวัดที่สถานีไม่มีค่า (-1) หรืออ่านเวลาไม่ได้จะไม่อยู่ในผลลัพธ์
+    ดึงไม่ได้จะโยน error ให้เรียกผ่าน get_air4thai_live_all() ซึ่งจับ error และใช้แคชแทน"""
     r = requests.get("https://air4thai.pcd.go.th/services/getNewAQI_JSON.php",
                       headers={"User-Agent": "Mozilla/5.0"}, timeout=15, verify=False)
     r.raise_for_status()
@@ -1208,11 +1201,11 @@ def fetch_air4thai_live_all():
 
 
 def get_air4thai_live_all():
-    """คืน {province_en: {"pm25", "datetime_utc", "station_id"}} ทุกจังหวัดจากแคช Air4Thai (รีเฟรชทุก AIR4THAI_TTL_S)
+    """คืน {province_en: {"pm25", "datetime_utc", "station_id"}} จากแคช Air4Thai (รีเฟรชทุก AIR4THAI_TTL_S)
 
     ดึงไม่ได้คืนแคชเก่าถ้ามี ไม่มีก็คืน {} ไม่โยน error ไม่ว่ากรณีไหน
-    ผู้ที่ต้องการหลายจังหวัด (หมุดแผนที่) เรียกตัวนี้ครั้งเดียว ไม่เรียก get_air4thai_live() ทีละจังหวัด
-    เพราะตอน Air4Thai ล่มแต่ละครั้งจะลองดึงใหม่ (timeout 15 วิ) จนกว่า circuit breaker จะเปิด"""
+    ถ้าต้องใช้หลายจังหวัด (หมุดแผนที่) ให้เรียกตัวนี้ครั้งเดียว อย่าเรียก get_air4thai_live() ทีละจังหวัด
+    เพราะตอน Air4Thai ล่ม แต่ละครั้งจะรอ timeout 15 วิ จนกว่าจะล้มครบ 5 ครั้งแล้ว circuit breaker เปิด"""
     global _AIR4THAI_CACHE
     now = time.monotonic()
     with _AIR4THAI_LOCK:
@@ -1234,9 +1227,9 @@ def get_air4thai_live_all():
 
 
 def get_air4thai_live(province):
-    """คืน {"pm25", "datetime_utc"} ของจังหวัดนี้จากแคช Air4Thai (ดู get_air4thai_live_all)
+    """คืน {"pm25", "datetime_utc", "station_id"} ของจังหวัดนี้จากแคช Air4Thai (ดู get_air4thai_live_all)
 
-    คืน None ถ้าดึงไม่ได้ ยังไม่มีแคช หรือจังหวัดนี้ไม่มีสถานีคู่ และไม่โยน error ไม่ว่ากรณีไหน
+    คืน None ถ้ายังไม่มีข้อมูล (ดึงไม่ได้และไม่มีแคช) หรือสถานีของจังหวัดนี้ไม่มีค่า ไม่โยน error ไม่ว่ากรณีไหน
     ค่านี้ใช้แค่ให้ตัวเลข "ตอนนี้" สดขึ้น ถ้าไม่มีก็ใช้ OpenAQ ได้ตามปกติ"""
     return get_air4thai_live_all().get(province)
 
@@ -1252,12 +1245,11 @@ NEIGHBOR_RANKING = {
     for p in PROVINCE_REGISTRY
 }
 
-_SERIES_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึง, DataFrame[datetime_utc, pm25])
+_SERIES_CACHE = {}  # province_en -> (เวลา monotonic ที่ดึง, DataFrame[datetime_utc, pm25], source)
 _SERIES_LOCK = threading.Lock()
 
-# ยิงขอข้อมูลของ get_forecast() หลายอย่างพร้อมกัน (target/weather/fire/r2/air4thai ไม่ได้รอกันเอง)
+# ให้ get_forecast() ยิงขอข้อมูลหลายอย่างพร้อมกัน (OpenAQ, อากาศ, จุดความร้อน, R², Air4Thai, อากาศรายชั่วโมง)
 # วัดแล้วว่าตอนสลับไปจังหวัดที่ยังไม่มีแคช เวลาส่วนใหญ่หมดไปกับการรอทีละอย่าง
-# ทำแบบเดียวกับ _gemini_executor
 _IO_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="forecast-io")
 
 
@@ -1280,7 +1272,7 @@ def _save_series_to_disk(province, df):
 
 
 def _load_series_disk_cache():
-    
+
     if not USE_INPUT_FALLBACK:
         return
     loaded = 0
@@ -1310,7 +1302,6 @@ def fetch_series_from_openaq(meta):
         return fetch_recent_pm25_openaq(sensor_id, offset_hours=offset), "live"
     if not _OPENAQ_BREAKER.allow():
         raise RuntimeError("OpenAQ circuit open")
-    # งบเวลารวมของจังหวัดนี้ (CHANGELOG 345) ตอน OpenAQ ล่มจะได้ไปใช้ cache ภายใน ~20s ไม่ใช่ ~140s
     t0 = time.monotonic()
     try:
         df, source = fetch_recent_pm25_openaq(sensor_id, offset_hours=offset,
@@ -1361,7 +1352,7 @@ _load_series_disk_cache()
 
 
 def _filled_grid(df_recent, t):
-    
+
     s = df_recent.set_index("datetime_utc")["pm25"]
     hist = s[(s.index <= t) & (s.index >= t - pd.Timedelta(hours=72))]
     grid = pd.date_range(t - pd.Timedelta(hours=48), t, freq="h", tz="UTC")
@@ -1377,7 +1368,7 @@ def _neighbor_is_fresh(df_neighbor, latest_time):
 
 
 def compute_neighbor_features(province, latest_time, fetch=None):
-    
+
     fetch = fetch or get_recent_series
     fresh = []  # [(province, DataFrame)] เรียงตามระยะทาง
     for idx, q in enumerate(NEIGHBOR_RANKING[province][:NEIGHBOR_MAX_FETCH]):
@@ -1410,13 +1401,15 @@ def compute_neighbor_features(province, latest_time, fetch=None):
         "policy": "k1_exact" if used[0][0] == NEIGHBOR_RANKING[province][0] else "avg_nearest_fresh",
         "neighbors_used": [q for q, _ in used],
         "pm25_neighbor_avg": float(avg_now),
-        # ไม่มีข้อมูล 12 ชม. ก่อน ให้ trend = 0 แทน NaN (การทดลอง E4: MAE +3.3%)
+        # ไม่มีข้อมูล 12 ชม. ก่อน ให้ trend = 0 ห้ามใช้ NaN (วัดแล้ว MAE แย่กว่า)
         "nb_trend_12h": float(avg_now - avg_ago) if not np.isnan(avg_ago) else 0.0,
     })
     return result
 
 
-IMPUTATION_FEATURES = ["x0", "nb_now", "dnb", "nb_0", "j", "log1p_j", "hour_sin", "hour_cos"]  # ลำดับต้องตรงกับ matrix_trailing_lite ในสคริปต์ทดลอง
+# ลำดับต้องตรงกับ matrix_trailing_lite ใน scripts/experiments/imputation_accuracy.py และ "features" ใน
+# ไฟล์ JSON (ค่าสัมประสิทธิ์เรียงตามนี้) ถ้าไม่ตรง _load_imputation_config() จะปิดการเติมค่า
+IMPUTATION_FEATURES = ["x0", "nb_now", "dnb", "nb_0", "j", "log1p_j", "hour_sin", "hour_cos"]
 
 
 def _load_imputation_config():
@@ -1446,7 +1439,7 @@ IMPUTATION_CFG = _load_imputation_config()
 
 
 def imputed_q_hat(model_name, k, h):
-    
+
     table = IMPUTATION_CFG["_q"][model_name]
     ks = sorted(table)
     k_use = next((x for x in ks if x >= k), ks[-1])
@@ -1455,7 +1448,7 @@ def imputed_q_hat(model_name, k, h):
 
 
 def impute_target_series(province, df_recent, now=None, fetch=None):
-    
+
     cfg = IMPUTATION_CFG
     if cfg is None or df_recent is None or df_recent.empty:
         return df_recent, None
@@ -1497,7 +1490,7 @@ def impute_target_series(province, df_recent, now=None, fetch=None):
                 break
         if not w:
             if j == k:
-                return df_recent, None  # ตอนนี้ไม่มีเพื่อนบ้านให้ใช้ ไม่เติมค่า ทำแบบเดิม
+                return df_recent, None  # ตอนนี้ไม่มีเพื่อนบ้านให้ใช้ ไม่เติมค่า ใช้ข้อมูลที่มีตามปกติ
             rows.append((tau, max(x0, 0.0)))
             continue
         w, v_tau, v_0 = np.array(w), np.array(v_tau), np.array(v_0)
@@ -1556,7 +1549,7 @@ def get_fire_hotspots():
 
 
 def count_fire_hotspots(province_meta, latest_time, hotspots_df):
-  
+
     if hotspots_df is None or hotspots_df.empty:
         return 0
     near = haversine_km(province_meta["lat"], province_meta["lon"],
@@ -1566,7 +1559,7 @@ def count_fire_hotspots(province_meta, latest_time, hotspots_df):
 
 
 def migrate_daily_nlg_risk_group():
-   
+
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("ALTER TABLE daily_nlg_log ADD COLUMN IF NOT EXISTS risk_group TEXT NOT NULL DEFAULT 'ทั่วไป'")
@@ -1575,11 +1568,11 @@ def migrate_daily_nlg_risk_group():
         WHERE conrelid = 'daily_nlg_log'::regclass AND contype = 'u'
     """)
     existing = {r[0] for r in cur.fetchall()}
-    
+
     if ("daily_nlg_log_date_thai_risk_group_key" not in existing
             and "daily_nlg_log_date_thai_risk_group_province_key" not in existing):
-        for name in existing:  
-            cur.execute(f"ALTER TABLE daily_nlg_log DROP CONSTRAINT {name}")  
+        for name in existing:
+            cur.execute(f"ALTER TABLE daily_nlg_log DROP CONSTRAINT {name}")
         cur.execute(
             "ALTER TABLE daily_nlg_log ADD CONSTRAINT daily_nlg_log_date_thai_risk_group_key "
             "UNIQUE (date_thai, risk_group)"
@@ -1593,9 +1586,9 @@ migrate_daily_nlg_risk_group()
 
 
 def migrate_daily_nlg_inputs_column():
-    # เก็บสิ่งที่ส่งให้ Gemini ตอนสร้างสรุปแต่ละแถว (ปัจจัย SHAP 3 อันดับ แนวโน้ม ข้อความที่ถูกปัดตก)
+    # เก็บสิ่งที่ส่งให้ LLM ตอนสร้างสรุปแต่ละแถว (ปัจจัย SHAP 3 อันดับ แนวโน้ม ข้อความที่ถูกปัดตก)
     # ไว้ตรวจย้อนหลังว่าสาเหตุในข้อความมาจากโมเดลจริง ดู generate_daily_nlg_explanation(details=...)
-    # nullable เพราะแถวก่อน CHANGELOG 301 ไม่ได้เก็บไว้ ย้อนเติมไม่ได้
+    # nullable เพราะแถวที่สร้างก่อนมีคอลัมน์นี้ไม่ได้เก็บไว้ ย้อนเติมไม่ได้
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("ALTER TABLE daily_nlg_log ADD COLUMN IF NOT EXISTS nlg_inputs JSONB")
@@ -1608,7 +1601,7 @@ migrate_daily_nlg_inputs_column()
 
 
 def migrate_province_column():
-    
+
     tables = {
         "prediction_log": (["predicted_at_utc", "horizon"], "prediction_log_predicted_at_utc_horizon_province_key"),
         "daily_nlg_log": (["date_thai", "risk_group"], "daily_nlg_log_date_thai_risk_group_province_key"),
@@ -1679,7 +1672,7 @@ migrate_users_role()
 
 
 def migrate_users_home_province():
-   
+
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS home_province TEXT")
@@ -1694,7 +1687,7 @@ migrate_users_home_province()
 # ===== Feature engineering & prediction logging =====
 
 def build_feature_row(df_recent, current_weather, province_meta, neighbor=None, fire_count=0):
-    
+
     latest_time = df_recent["datetime_utc"].max()
     pm25_by_time = df_recent.set_index("datetime_utc")["pm25"]
 
@@ -1731,7 +1724,7 @@ def build_feature_row(df_recent, current_weather, province_meta, neighbor=None, 
         "pm25_roll_std_6": roll_std_6,
         "pm25_roll_mean_24": roll_mean_24,
         "pm25_roll_std_24": roll_std_24,
-        # ค่าจาก climatology ส่ง sin/cos เฉลี่ยมาแล้ว (ตรงกับตอนทดลอง) ค่าจริงจาก Open-Meteo คิดจากองศาเหมือนเดิม
+        # _wind_dir_sin/cos มาจาก climatology (เฉลี่ยทิศลมเป็นองศาตรงๆ ไม่ได้) ค่าจริงแปลงจากองศา
         "wind_dir_sin": current_weather.get("_wind_dir_sin", np.sin(2 * np.pi * wind_dir_deg / 360)),
         "wind_dir_cos": current_weather.get("_wind_dir_cos", np.cos(2 * np.pi * wind_dir_deg / 360)),
         "pressure": current_weather["surface_pressure"],
@@ -1743,7 +1736,7 @@ def build_feature_row(df_recent, current_weather, province_meta, neighbor=None, 
     }
 
     X_now = pd.DataFrame([features])[FEATURE_COLS]
-  
+
     return X_now, latest_time, float(pm25_by_time.loc[latest_time])
 
 
@@ -1779,7 +1772,7 @@ def log_notification_snapshot(recorded_at_utc, latest_pm25, province, trend_dire
 
 
 def backfill_actuals(df_recent, province):
-    
+
     pm25_by_time = df_recent.set_index("datetime_utc")["pm25"].to_dict()
 
     conn = get_db_connection()
@@ -1814,15 +1807,15 @@ PM25_LEVELS = [
 ]
 
 _GENERIC_CAUTION_KEYWORDS = [
-    # เคยมีคู่ "ลด" + "กิจกรรมกลางแจ้ง" ตรงนี้ แต่ตัดออกแล้ว เพราะ "ลด" ใช้บ่อยในความหมายดี เช่น "ฝุ่นลดลง"
-    # ตอนลองกับ Gemini จริง ข้อความที่ถูกต้องโดนปัดตก เพราะ "ลด" ในประโยคหนึ่งบังเอิญอยู่ห่างไม่เกิน 20 ตัวอักษร
-    # จาก "กิจกรรมกลางแจ้ง" ในอีกประโยค ส่วน "หลีกเลี่ยง" กับ "ระคายเคือง" เจาะจงพอ ไม่มีปัญหานี้
+    # คำเตือนที่ใช้ได้เมื่อฝุ่นถึงระดับปานกลางขึ้นไป ถ้าฝุ่นจริงต่ำกว่านั้น ข้อความที่มีคำเหล่านี้จะถูกปัดตก
+    # ไม่ใช้คู่ "ลด" + "กิจกรรมกลางแจ้ง" เพราะ "ลด" ใช้บ่อยในความหมายดี เช่น "ฝุ่นลดลง" ข้อความที่ถูกต้อง
+    # จะโดนปัดตกเมื่อ "ลด" บังเอิญอยู่ใกล้ "กิจกรรมกลางแจ้ง" ของอีกประโยค "หลีกเลี่ยง" กับ "ระคายเคือง" เจาะจงพอ
     ("ปานกลาง", [("หลีกเลี่ยง", "กิจกรรมกลางแจ้ง"), "ระคายเคือง"]),
 ]
 
-_NEGATION_WORDS = ["ไม่ใช่", "ไม่ค่อย", "มิได้", "ไม่"]  
-_MAX_FLEX_GAP = 20  
-_MAX_FLEX_GAP_STATUS = 50  
+_NEGATION_WORDS = ["ไม่ใช่", "ไม่ค่อย", "มิได้", "ไม่"]
+_MAX_FLEX_GAP = 20
+_MAX_FLEX_GAP_STATUS = 50
 
 
 def _classify_pm25_level(value):
@@ -1873,7 +1866,7 @@ def level_transition(current_pm25, previous_pm25):
 
 
 def _find_keyword_occurrences(message_text, keyword, max_gap=_MAX_FLEX_GAP):
-    
+
     if isinstance(keyword, str):
         occurrences = []
         start = 0
@@ -1921,9 +1914,8 @@ def _mentioned_levels(message_text):
                 all_occurrences.append((start, end, level_name, is_flexible))
 
     # คำแบบยืดหยุ่น (เช่น ("อากาศ","ดี")) ใช้เฉพาะตอนที่ไม่เจอคำตรงตัวเลยในข้อความ
-    # ถ้าเจอคำตรงตัวที่ไหนแล้ว ไม่นับคำยืดหยุ่นของระดับอื่นเพิ่ม เพราะส่วนใหญ่เป็นแค่คำบรรยาย
-    # เคยเจอ: ข้อความบอก "ดีมาก" ตอนต้น แล้วท้ายประโยคพูดว่า "สภาพอากาศที่ดีนี้" เลยถูกมองว่าพูดถึง 2 ระดับ
-    # แล้วโดนปัดตกทั้งที่ข้อความถูก
+    # ถ้าเจอคำตรงตัวแล้ว ไม่นับคำยืดหยุ่นของระดับอื่นเพิ่ม เพราะส่วนใหญ่เป็นแค่คำบรรยาย
+    # เช่น บอก "ดีมาก" ตอนต้น แล้วท้ายประโยคพูดว่า "สภาพอากาศที่ดีนี้" ไม่ควรนับเป็น 2 ระดับ
     if any(not is_flexible for _, _, _, is_flexible in all_occurrences):
         all_occurrences = [o for o in all_occurrences if not o[3]]
 
@@ -1958,7 +1950,7 @@ def _mentions_generic_caution_below(message_text, actual_idx):
 #
 # ต้องมีคำว่า "แนวโน้ม" อยู่ใกล้ๆ ด้วย ไม่ใช่แค่เจอ "ลดลง" หรือ "สูงขึ้น" ที่ไหนก็ได้ในข้อความ
 # เพราะส่วนที่อธิบายสาเหตุจาก SHAP มักมีคำพวกนี้อยู่แล้ว เช่น "ฝุ่นจากพื้นที่ใกล้เคียงลดลง" ซึ่งเป็นปัจจัยย่อย
-# ไม่ใช่สรุปแนวโน้มรวม ส่วน "แนวโน้ม" เป็นคำที่ _trend_fact_th() ใส่ใน prompt เอง Gemini จึงมักใช้คำนี้
+# ไม่ใช่สรุปแนวโน้มรวม ส่วน "แนวโน้ม" เป็นคำที่ _trend_fact_th() ใส่ใน prompt เอง โมเดลจึงมักใช้คำนี้
 # ตอนพูดถึงแนวโน้มรวมจริงๆ
 _TREND_CONTRADICTION_KEYWORDS = {
     "up": ["ลดลง", "ดีขึ้น"],
@@ -1984,15 +1976,13 @@ def _fallback_message(level):
 
 
 # ตัวอักษรที่ยอมให้มีในข้อความ NLG: อักษรไทย ตัวเลข ช่องว่าง ขึ้นบรรทัด และเครื่องหมายพื้นฐาน
-# ถ้ามีอย่างอื่น (อังกฤษ รัสเซีย จีน emoji) แปลว่าโมเดลพ่น token หลุดมา เคยเจอ 2 ครั้ง:
-# "ช่วย Aสมดุลกันไว้" (2026-11-25 ขอนแก่น) และ "ให้อยружиลดลง" (2026-11-02 อุบลฯ)
-# อีก 571 ข้อความที่เหลือใช้แค่ไทย ตัวเลข ช่องว่าง เครื่องหมายคำพูด จุด และขึ้นบรรทัด
+# ถ้ามีอย่างอื่น (อังกฤษ รัสเซีย จีน emoji) แปลว่าโมเดลพ่น token หลุดมา เช่น "ช่วย Aสมดุลกันไว้" หรือ "ให้อยружиลดลง"
 _NLG_DISALLOWED_CHAR_RE = re.compile(r"[^฀-๿0-9\s.,\"'()\-%:“”‘’–]")
 # คำที่ไม่ใช่ภาษาไทยแต่ยอมให้มี (ตัดออกก่อนตรวจ) ถ้า prompt จะให้พูดคำอื่นอีกให้เพิ่มตรงนี้
 _NLG_ALLOWED_FOREIGN_TOKENS = ("PM2.5", "N95")
-# ตัวเลขที่ยอมให้มีในข้อความ นอกจากค่าเฉลี่ยของวัน: เป็นตัวเลขที่ prompt ใส่ให้เอง Gemini ยกไปใช้ได้
+# ตัวเลขที่ยอมให้มีในข้อความ นอกจากค่าเฉลี่ยของวัน: เป็นตัวเลขที่ prompt ใส่ให้เอง โมเดลยกไปใช้ได้
 # "24 ชั่วโมง" จาก _trend_fact_th() และ "3/6/12/24 ชั่วโมง" จาก _FACTOR_NARRATIVE_TH
-# ตัวเลขอื่นแปลว่าเขียนเอง (อาจผิด) หรือ token หลุด เคยเจอ "เปิดรับ1ลม" (2026-10-19 ร้อยเอ็ด)
+# ตัวเลขอื่นแปลว่าเขียนเอง (อาจผิด) หรือ token หลุด เช่น "เปิดรับ1ลม"
 # ถ้าเพิ่มตัวเลขใน prompt หรือคำอธิบายปัจจัย ต้องเพิ่มที่นี่ด้วย
 _NLG_ALLOWED_NUMBERS = (3, 6, 12, 24)
 # ค่าเฉลี่ยที่เขียนต่างจากค่าจริงไม่เกินเท่านี้ยังผ่าน (เช่น ปัด 16.8 เป็น 17)
@@ -2022,9 +2012,8 @@ def _has_unexpected_number(message_text, predicted_pm25):
     return False
 
 
-# คำลงท้ายเพี้ยนที่ Gemini เขียนมาบ้าง: "ครับ" ซ้ำ ("นะครับครับ") หรือ "ครับผม" ทั้งที่ system prompt สั่งให้ลงท้าย "ครับ"
-# ข้อความเดือน 1-9 ธ.ค. 2026 มี "ครับครับ" และ "ครับผม" ปนอยู่ (CHANGELOG 334)
-# แก้ให้เลย ไม่ปัดตก เพราะเนื้อหาส่วนอื่นถูก ถ้าปัดตกต้องเรียก Gemini ใหม่หรือตกไปใช้ template โดยไม่จำเป็น
+# คำลงท้ายเพี้ยนที่โมเดลเขียนมาบ้าง: "ครับ" ซ้ำ ("นะครับครับ") หรือ "ครับผม" ทั้งที่ system prompt สั่งให้ลงท้าย "ครับ"
+# แก้ให้เลย ไม่ปัดตก เพราะเนื้อหาส่วนอื่นถูก ถ้าปัดตกต้องเรียกโมเดลใหม่หรือตกไปใช้ template โดยไม่จำเป็น
 _REPEATED_KRAP_RE = re.compile(r"ครับ(?:\s*ครับ)+")
 _KRAP_PHOM_RE = re.compile(r"ครับผม")
 
@@ -2034,13 +2023,17 @@ def _normalize_polite_endings(message_text):
     return _REPEATED_KRAP_RE.sub("ครับ", text)
 
 
-# Typhoon + few-shot เขียน "ค่าฝน" แทน "ค่าฝุ่น" 11 จาก 241 ข้อความในการทดลอง (CHANGELOG 338) ข้อมูลที่ส่งไป
-# ไม่มีคำนี้เลย (ปัจจัยฝนเขียนว่า "ฝนตก"/"ไม่มีฝน") และ "ค่าฝน" ไม่ได้เป็นส่วนของ "ค่าฝุ่น" จึงไม่ปัดข้อความดีตก
+# คำที่ผิดแน่นอน ข้อความที่มีคำเหล่านี้จะถูกปัดตก
+# Typhoon + few-shot เขียน "ค่าฝน" แทน "ค่าฝุ่น" 11 จาก 241 ข้อความในการทดลอง ข้อมูลที่ส่งไปไม่มีคำนี้เลย
+# (ปัจจัยฝนเขียนว่า "ฝนตก"/"ไม่มีฝน") และ "ค่าฝน" ไม่ได้เป็นส่วนของ "ค่าฝุ่น" จึงไม่ปัดข้อความดีตก
 _NLG_WRONG_WORDS = ("ค่าฝน",)
 
 
 def validate_health_message(message_text, predicted_pm25, risk_group="ทั่วไป", trend=("flat", None)):
-    """คืน (ผ่านไหม, ระดับจริง, ข้อความที่จะแสดง) ถ้าผ่าน ข้อความที่คืนคือข้อความที่แก้คำลงท้ายแล้ว"""
+    """ตรวจข้อความสรุปจาก LLM เทียบกับค่าพยากรณ์จริง
+
+    คืน (ผ่านไหม, ระดับจริง, ข้อความที่จะแสดง) ถ้าผ่านคือข้อความที่แก้คำลงท้ายแล้ว
+    ถ้าไม่ผ่านคือข้อความ template ของระดับจริง"""
 
     if predicted_pm25 is None or (isinstance(predicted_pm25, float) and np.isnan(predicted_pm25)):
         return False, None, _fallback_message(None)
@@ -2083,16 +2076,16 @@ def validate_health_message(message_text, predicted_pm25, risk_group="ทั่�
 
 
 # ===== NLG Generation =====
-# แปลงค่าพยากรณ์เป็นคำอธิบายภาษาไทยสั้นๆ ผ่าน Gemini และต้องผ่าน validate_health_message() ก่อนเสมอ
+# แปลงค่าพยากรณ์เป็นคำอธิบายภาษาไทยสั้นๆ ผ่าน LLM และต้องผ่าน validate_health_message() ก่อนเสมอ
 try:
     _gemini_client = genai.Client(api_key=GEMINI_KEY) if GEMINI_KEY else None
 except Exception as e:
     print(f"[nlg] Gemini client init failed ({e}); NLG จะ fallback ไป template เสมอจนกว่าจะตั้ง GEMINI_KEY")
     _gemini_client = None
-GEMINI_MODEL = "gemini-3.1-flash-lite" 
+GEMINI_MODEL = "gemini-3.1-flash-lite"
 GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 GEMINI_TIMEOUT_SECONDS = 11
-GEMINI_MAX_RETRIES = 3  
+GEMINI_MAX_RETRIES = 3
 
 _gemini_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="gemini-nlg")
 
@@ -2103,8 +2096,8 @@ LOCAL_LLM_URL = "http://127.0.0.1:11434"
 LOCAL_LLM_MODEL = "scb10x/llama3.1-typhoon2-8b-instruct"
 LOCAL_LLM_TIMEOUT_S = 40
 LOCAL_LLM_OPTIONS = {"temperature": 0.3, "seed": 42, "num_ctx": 8192, "num_predict": 400}
-LOCAL_LLM_KEEP_ALIVE = "24h"  
-LOCAL_LLM_THINK = None  
+LOCAL_LLM_KEEP_ALIVE = "24h"
+LOCAL_LLM_THINK = None
 
 NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261210.json")
 
@@ -2122,8 +2115,9 @@ def _load_few_shot_examples(path):
 
 _NLG_FEW_SHOT_EXAMPLES = _load_few_shot_examples(NLG_FEW_SHOT_PATH)
 
-# สร้างสรุปวันนี้ฉบับ local คู่กับฉบับหลัก (NLG_PROVIDER) ทุกวัน เก็บใน daily_nlg_local_log และแสดงทั้งสองข้อความ
-# บนการ์ดหน้าหลัก ให้เทียบของจริงก่อนตัดสินใจเลือก (ผู้ใช้ขอ 10 ธ.ค. 2026) False = ทำงานแบบเดิมทุกอย่าง
+# สร้างสรุปวันนี้ฉบับ local คู่กับฉบับหลัก (NLG_PROVIDER) ทุกวัน เก็บใน daily_nlg_local_log
+# และส่งไปใน /api/forecast (daily_summary_local) ไว้เปรียบเทียบ หน้าเว็บจะแสดงหรือไม่ขึ้นกับ
+# SHOW_LOCAL_SUMMARY ใน DashboardMap.vue  False = สร้างแค่ฉบับหลัก
 NLG_COMPARE_LOCAL = True
 NLG_LOCAL_TABLE = "daily_nlg_local_log"
 _local_nlg_inflight = set()
@@ -2133,11 +2127,11 @@ _local_llm_semaphore = threading.Semaphore(1)
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
-GEMINI_MIN_CALL_SPACING_S = 4.5  # มากกว่า 4.0 วินาที (60/15) เผื่อไว้นิดหน่อย
+GEMINI_MIN_CALL_SPACING_S = 4.5  # เว้นระยะระหว่างการเรียก Gemini ไม่ให้เกิน 15 ครั้ง/นาที (60/15 = 4.0 วิ เผื่อไว้นิดหน่อย)
 _gemini_rate_lock = threading.Lock()
 _gemini_last_call_started_at = [0.0]
 
-# ชื่อ feature -> คำอธิบายภาษาไทยที่คนทั่วไปเข้าใจ ใช้ตอนสร้าง prompt ให้ Gemini
+# ชื่อ feature -> คำอธิบายภาษาไทยที่คนทั่วไปเข้าใจ ใช้ตอนสร้าง prompt
 _FEATURE_NAME_TH = {
     "pm25_lag_1": "ค่าฝุ่นเมื่อชั่วโมงที่แล้ว",
     "pm25_lag_3": "ค่าฝุ่นเมื่อ 3 ชั่วโมงก่อน",
@@ -2168,26 +2162,19 @@ _FEATURE_NAME_TH = {
     "pm25_history": "ค่าฝุ่นที่วัดได้ในช่วงที่ผ่านมา",
 }
 
-# คำอธิบายของแต่ละคู่ (feature, ทิศทาง SHAP) ใช้ทั้ง /api/forecast/shap และสรุปวันนี้ เล่าเป็นปรากฏการณ์แทนชื่อ
-# feature ดิบอย่าง "pm25_lag_3" คู่ที่ไม่มีในตาราง (wind_dir, lat/lon, roll_std, temp ฝั่ง down) ใช้ชื่อจาก
-# _FEATURE_NAME_TH แทน ไม่เดาเหตุผลมาเขียนให้ดูมั่นใจ
-# เดิมเขียนตาม METEOROLOGICAL_HYPOTHESES ใน shap_analysis.py (สมมติฐานที่ตั้งไว้ก่อน) ซึ่งความชื้นไม่ตรงกับ
-# ที่โมเดลเรียนรู้จริง ตอนนี้ใช้ทิศทางที่วัดจากโมเดลแทน (ดูคอมเมนต์ถัดไป)
-# ทิศทางมาจากเครื่องหมาย SHAP: "up" = ปัจจัยนี้ดันค่าพยากรณ์ให้สูงขึ้น "down" = ดันให้ต่ำลง (เทียบกับค่าเฉลี่ยของโมเดล ไม่ใช่การเปลี่ยนแปลงตามเวลา)
-# จึงเขียนเป็น "สภาพ" (ลมอ่อน, ความชื้นต่ำ) ไม่ใช้คำว่า "ขึ้น/ลดลง" ยกเว้น nb_trend_12h ที่เป็นแนวโน้มจริง
-# เดิมใช้คำเชิงเวลา แล้ว Gemini เขียนต่อเป็น "การเผาที่ลดลง" หรือ "ลมพัดแรงขึ้น" ทั้งที่ไม่มีข้อมูลการเปลี่ยนแปลง
+# คำอธิบายของแต่ละคู่ (feature, ทิศทาง SHAP) เล่าเป็นปรากฏการณ์แทนชื่อ feature ดิบอย่าง "pm25_lag_3"
+# ใช้ทั้งสรุปวันนี้ (h=12) และแผง SHAP รายชั่วโมงทุก horizon (/api/forecast/shap) จึงต้องจริงทุก horizon
+# คู่ที่ไม่มีในตาราง (wind_dir, lat/lon, roll_std, temp ฝั่ง down) ใช้ชื่อจาก _FEATURE_NAME_TH แทน ไม่เดาเหตุผลมาเขียน
 #
-# ค่าของปัจจัยกับเครื่องหมาย SHAP สัมพันธ์กันอย่างไร วัดจากชุดทดสอบ (h=1/6/12/24 ทั้ง LGB/XGB, CHANGELOG 306)
-# ด้วย scripts/diagnostics/check_nlg_factor_directions.py ถ้า retrain โมเดล ต้องรันใหม่แล้วแก้ตารางนี้ตาม
-# เคยผิด 2 ข้อ: ความชื้น (ดันฝุ่นขึ้นตอนความชื้น "ต่ำ" แต่เดิมเขียนว่าความชื้นสูง) และฝุ่นเมื่อวาน
-# (ดันขึ้นตอน "เมื่อวานสูง" แต่เดิมเขียนว่าวันนี้สูงกว่าเมื่อวาน)
+# "up"/"down" = ปัจจัยนี้ดันค่าพยากรณ์ให้สูงขึ้น/ต่ำลง เทียบกับค่าเฉลี่ยของโมเดล ไม่ใช่การเปลี่ยนตามเวลา
+# จึงเขียนเป็น "สภาพ" (ลมอ่อน, ความชื้นต่ำ) ไม่ใช้คำว่า "ขึ้น/ลดลง" ยกเว้น nb_trend_12h ที่เป็นแนวโน้มจริง
+#
+# ทิศทางวัดจากโมเดลจริงบนชุดทดสอบ (h=1/6/12/24 ทั้ง LGB/XGB) ด้วย scripts/diagnostics/check_nlg_factor_directions.py
+# ไม่ได้เขียนจากสมมติฐาน เช่น ความชื้นดันฝุ่นขึ้นตอนความชื้น "ต่ำ" ถ้า retrain โมเดลต้องรันใหม่แล้วแก้ตารางนี้ตาม
 #
 # ฝุ่น 3/6/12 ชม.ก่อน และค่าเฉลี่ย 6/24 ชม. ไม่บอกทิศทาง: โมเดลทาย residual และค่าฝุ่นย้อนหลังเกี่ยวกันมาก
-# SHAP จึงแบ่งผลหักล้างกัน (ฝุ่น 3/6/12 ชม.ก่อนดันขึ้นตอนค่าตอนนั้น "ต่ำ" เพราะชั่วโมงล่าสุดรับส่วนบวกไปแล้ว
-# ค่าเฉลี่ยกลับทิศตาม horizon) แปลทีละตัวเป็นประโยคจะไม่ตรงความจริง
-# ตารางนี้ใช้ทั้งสรุปวันนี้ (h=12) และแผง SHAP รายชั่วโมง (/api/forecast/shap ทุก horizon) จึงต้องจริงทุก horizon
-# ผู้ใช้เลือกให้ยังอยู่ใน 3 อันดับแรก แต่ไม่บอกทิศทาง แทนการข้ามไปใช้ปัจจัยอันดับถัดไป
-# ตัวเลข 3/6/12/24 ที่อยู่ในข้อความเหล่านี้ต้องอยู่ใน _NLG_ALLOWED_NUMBERS ด้วย
+# SHAP จึงแบ่งผลหักล้างกัน แปลทีละตัวเป็นประโยคจะไม่ตรงความจริง ปัจจัยเหล่านี้ยังติดอันดับได้แต่ไม่บอกทิศ
+# ตัวเลข 3/6/12/24 ในข้อความต้องอยู่ใน _NLG_ALLOWED_NUMBERS ด้วย
 _FACTOR_NARRATIVE_TH = {
     ("pm25_lag_1", "up"): "ค่าฝุ่นชั่วโมงล่าสุดอยู่ในระดับสูง",
     ("pm25_lag_1", "down"): "ค่าฝุ่นชั่วโมงล่าสุดอยู่ในระดับต่ำ",
@@ -2216,7 +2203,7 @@ _FACTOR_NARRATIVE_TH = {
     ("fire_hotspot_count_100km_24h", "up"): "พบจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงจำนวนมาก",
     ("fire_hotspot_count_100km_24h", "down"): "มีจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงน้อย",
     # ตัวเดียวที่เป็นแนวโน้มตามเวลาจริง (ค่าเปลี่ยนของจังหวัดข้างเคียงใน 12 ชม.) จึงใช้คำว่าเพิ่มขึ้น/ลดลงได้
-    # ไม่เขียนว่า "กำลังเคลื่อนเข้าพื้นที่" แบบเดิม เพราะเป็นการเดาว่าฝุ่นเคลื่อนมา ไม่ได้มาจากข้อมูล
+    # ไม่เขียนว่า "กำลังเคลื่อนเข้าพื้นที่" เพราะเป็นการเดาว่าฝุ่นเคลื่อนมา ไม่ได้มาจากข้อมูล
     ("nb_trend_12h", "up"): "ฝุ่นในจังหวัดใกล้เคียงกำลังเพิ่มขึ้น",
     ("nb_trend_12h", "down"): "ฝุ่นในจังหวัดใกล้เคียงกำลังลดลง",
     # กลุ่มค่าฝุ่นย้อนหลังของสรุปวันนี้ (_PM25_HISTORY_FEATURES) ไม่บอกทิศทางเหมือนสมาชิกแต่ละตัว
@@ -2248,11 +2235,10 @@ _USER_GROUP_TONE = {
 # ใช้ตรวจ risk_group ตอนสมัครและแก้โปรไฟล์ ค่านี้มีผลกับโทนของ NLG และเกณฑ์เตือน
 VALID_RISK_GROUPS = set(_USER_GROUP_TONE.keys())
 
-# คำแนะนำเฉพาะของแต่ละ (กลุ่มเสี่ยง, ระดับฝุ่นจริง) ใส่เพิ่มใน prompt คู่กับ _USER_GROUP_TONE ไม่ได้แทน
-# ห้ามลบหรือแก้ _USER_GROUP_TONE เพราะ tests/manual/test_risk_group_e2e.py เช็คข้อความตรงๆ
-# ส่งไปเป็นแนวทางให้ Gemini เลือกใช้ ไม่ได้บังคับให้ยกไปทั้งประโยค และยังต้องผ่าน
-# _mentions_generic_caution_below เหมือนข้อความอื่น
-# หมายเหตุ: ร่างจากโทนเดิมกับตัวอย่างในเอกสาร ไม่ใช่คำแนะนำทางการแพทย์ ควรทบทวนก่อนใช้จริง
+# คำแนะนำเฉพาะของแต่ละ (กลุ่มเสี่ยง, ระดับฝุ่นจริง) ใส่เพิ่มใน prompt คู่กับ _USER_GROUP_TONE ไม่ได้ใช้แทน
+# เป็นแนวทางให้ LLM เลือกใช้ ไม่บังคับให้ยกไปทั้งประโยค ข้อความที่ได้ยังต้องผ่าน validate_health_message() เหมือนเดิม
+# (ข้อความใน _USER_GROUP_TONE ห้ามแก้ เพราะ tests/manual/test_risk_group_e2e.py เทียบข้อความตรงๆ)
+# หมายเหตุ: ร่างขึ้นเอง ไม่ใช่คำแนะนำทางการแพทย์ ควรทบทวนก่อนใช้จริง
 _RISK_GROUP_ACTION_HINTS = {
     ("ทั่วไป", "ดีมาก"): "ทำกิจกรรมกลางแจ้งได้เต็มที่ตามปกติ",
     ("ทั่วไป", "ดี"): "ทำกิจกรรมกลางแจ้งได้ตามปกติ",
@@ -2276,13 +2262,12 @@ def _action_hint_th(risk_group, status):
     return _RISK_GROUP_ACTION_HINTS.get((risk_group, status), "")
 
 
-# การ์ด "คำแนะนำวันนี้" หน้าแรก แสดงไอคอนวิธีป้องกันตัว 0-4 ข้อตามกลุ่มเสี่ยงและระดับฝุ่น
+# การ์ด "คำแนะนำวันนี้" หน้าแรก แสดงวิธีป้องกันตัว 0-4 ข้อตามกลุ่มเสี่ยงและระดับฝุ่น
 # ไม่มีเรื่องออกแรงหรือเวลาที่เหมาะ เพราะอยู่ในการ์ดความเสี่ยงตามกิจกรรมแล้ว
-# ส่งไปแค่ id ส่วนข้อความ ไอคอน และคำแปลอยู่ใน DailyAdviceCard.vue เพราะต้องสลับภาษาได้
+# ส่งไปแค่ id ส่วนข้อความ ภาพ และคำแปลอยู่ใน DailyAdviceCard.vue เพราะต้องสลับภาษาได้
 # คนละอันกับ _RISK_GROUP_ACTION_HINTS ข้างบนซึ่งใช้กับ NLG รายวัน
-# ข้อความร่างเอง ยังไม่ได้เทียบกับเอกสารกรมควบคุมโรค ควรเทียบก่อนอ้างในเล่ม
 PROTECTIVE_ADVICE_ITEMS = ("mask", "n95", "window", "purifier", "symptom", "medicine")
-PROTECTIVE_ADVICE_RULES = {  # risk_group -> ระดับฝุ่น -> item id (เรียงตามลำดับไอคอน ไม่เกิน 4)
+PROTECTIVE_ADVICE_RULES = {
     "ทั่วไป": {
         "ดีมาก": [], "ดี": [], "ปานกลาง": ["symptom"],
         "เริ่มมีผลกระทบต่อสุขภาพ": ["mask", "window", "symptom"],
@@ -2319,13 +2304,10 @@ _NLG_SYSTEM_PROMPT = (
     'ห้ามขึ้นต้นด้วยคำทักทาย เช่น "คุณครับ" หรือ "สวัสดีครับ" ให้เริ่มประโยคแรกที่สภาพคุณภาพอากาศเลย'
 )
 
-# Gemini ขึ้นต้นข้อความว่า "คุณครับ" ราว 6% (15/242 ข้อความ 30 พ.ย.-10 ธ.ค., CHANGELOG 342) แม้ prompt จะห้ามแล้ว
-# ก็อาจหลุดมาบ้าง ตัดทิ้งก่อนตรวจ เนื้อหาที่เหลือใช้ได้ ไม่ต้องเรียกโมเดลใหม่
 _NLG_LEADING_GREETING_RE = re.compile(r"^\s*(?:สวัสดี|คุณ)ครับ[\s,!.]*")
 
 
 def _strip_leading_greeting(text):
-    """คืน (ข้อความที่ตัดคำทักทายต้นข้อความแล้ว, ตัดหรือไม่)"""
     stripped = _NLG_LEADING_GREETING_RE.sub("", text, count=1)
     return stripped, stripped != text
 
@@ -2334,8 +2316,8 @@ def _feature_name_th(feature_name):
 
 
 # ค่าฝุ่นย้อนหลังที่ทิศ SHAP แปลทีละตัวไม่ได้ (ดูคอมเมนต์เหนือ _FACTOR_NARRATIVE_TH) สรุปวันนี้รวมเป็นปัจจัยเดียว
-# ก่อนจัดอันดับ (CHANGELOG 334) เดิมตัวพวกนี้ติด 3 อันดับแรกเกือบครึ่งของช่อง ข้อความเลยออกมาเป็น "เกิดจากฝุ่นสะสม
-# ในช่วงที่ผ่านมา" ซ้ำๆ บางวันทั้ง 3 ช่องเป็นฝุ่นย้อนหลังหมด ไม่เหลือสาเหตุที่ผู้ใช้เข้าใจได้
+# ก่อนจัดอันดับ ถ้าไม่รวม ตัวพวกนี้จะกิน 3 อันดับแรกเกือบครึ่ง ข้อความออกมาเป็น "เกิดจากฝุ่นสะสม
+# ในช่วงที่ผ่านมา" ซ้ำๆ ไม่เหลือสาเหตุที่ผู้อ่านเข้าใจได้
 # ค่า SHAP บวกกันได้ ผลของกลุ่มจึงเท่ากับผลรวมของสมาชิก ถ้าสมาชิกหักล้างกัน ผลรวมจะเล็กและตกอันดับเอง
 # ฝุ่นชั่วโมงล่าสุด (lag_1) กับฝุ่นเมื่อวาน (lag_24) ไม่รวม เพราะมีคำอธิบายตามทิศที่วัดจากโมเดลแล้ว
 # ใช้กับสรุปวันนี้เท่านั้น แผง SHAP รายชั่วโมง (/api/forecast/shap) ยังแสดงทีละ feature
@@ -2344,13 +2326,14 @@ _PM25_HISTORY_FEATURES = (
     "pm25_lag_3", "pm25_lag_6", "pm25_lag_12",
     "pm25_roll_mean_6", "pm25_roll_mean_24", "pm25_roll_std_6", "pm25_roll_std_24",
 )
-# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง ใน prompt แยกไว้อีกกลุ่ม Gemini จะได้ไม่เอาไปอธิบายทิศทาง
+# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง ใน prompt แยกไว้อีกกลุ่ม LLM จะได้ไม่เอาไปอธิบายทิศทาง
 _DIRECTIONLESS_FACTORS = (_PM25_HISTORY_GROUP,) + _PM25_HISTORY_FEATURES
 
 
 def _group_shap_pairs(shap_pairs):
-    """รวมสมาชิก _PM25_HISTORY_FEATURES เป็นคู่เดียว (_PM25_HISTORY_GROUP, ผลรวม) แล้วเรียงตาม |SHAP| ใหม่
-    คืน (คู่ที่รวมแล้ว, {สมาชิก: ค่า SHAP})"""
+    """รวมสมาชิก _PM25_HISTORY_FEATURES เป็นคู่เดียว (_PM25_HISTORY_GROUP, ผลรวม SHAP) แล้วเรียงตาม |SHAP| ใหม่
+
+    คืน (list ของ (feature, SHAP) หลังรวมกลุ่ม, {สมาชิก: ค่า SHAP} ไว้เก็บลง nlg_inputs)"""
     grouped, members = [], {}
     for name, val in shap_pairs or []:
         if name in _PM25_HISTORY_FEATURES:
@@ -2375,8 +2358,8 @@ def _shap_direction(val):
 
 
 def _format_shap_factor_lines(shap_pairs, limit=3):
-    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง / ไม่บอกทิศ (CHANGELOG 334)
-    เดิมส่งเป็นรายการเดียว Gemini เลยเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลงได้ (บุรีรัมย์ 9 ธ.ค. 2026)"""
+    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง / ไม่บอกทิศ
+    ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง"""
     top_factors = _top_shap_factors(shap_pairs, limit)
     if not top_factors:
         return "- ไม่มีข้อมูลปัจจัยเพิ่มเติมสำหรับรอบนี้"
@@ -2489,9 +2472,9 @@ def _call_gemini(prompt):
             print(f"[nlg] Gemini call exceeded {GEMINI_TIMEOUT_SECONDS}s timeout")
             break
         if isinstance(e, genai_errors.APIError):
- 
+
             if e.code in (429, 503) and attempt < GEMINI_MAX_RETRIES - 1:
-          
+
                 retry_delay = _parse_gemini_retry_delay_s(e)
                 wait_s = retry_delay if retry_delay is not None else delay
                 source = "retryDelay จริง" if retry_delay is not None else "backoff เดิม (parse ไม่ได้)"
@@ -2522,7 +2505,7 @@ def _local_llm_request_body(prompt, attempt):
         messages += [{"role": "user", "content": example_prompt}, {"role": "assistant", "content": example_answer}]
     messages.append({"role": "user", "content": prompt})
     # seed เดิมกับ prompt เดิมได้ข้อความเดิมทุกตัวอักษร ตอนขอข้อความใหม่ (attempt 1) ต้องเปลี่ยน seed
-    # ไม่งั้นได้ข้อความที่เพิ่งไม่ผ่านการตรวจกลับมาอีก
+    # ไม่งั้นได้ข้อความที่เพิ่งไม่ผ่านการตรวจจะกลับมาอีก
     options = dict(LOCAL_LLM_OPTIONS, seed=LOCAL_LLM_OPTIONS.get("seed", 0) + attempt)
     body = {"model": LOCAL_LLM_MODEL, "messages": messages, "stream": False, "options": options,
             "keep_alive": LOCAL_LLM_KEEP_ALIVE}
@@ -2581,7 +2564,7 @@ def warm_up_local_llm():
               f"until Ollama is running")
 
 
-# ===== NLG รายวัน (สรุปทั้งวันแทนรายชั่วโมง) =====
+# ===== NLG รายวัน (สรุปวันนี้) =====
 
 
 def get_thai_now():
@@ -2639,7 +2622,7 @@ def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanat
              nlg_inputs_json),
         )
     else:
-        # สร้างใน thread พื้นหลัง สองคำขอพร้อมกันอาจเขียนแถวเดียวกัน แถวแรกชนะ
+        # กันไว้เผื่อสองคำขอสร้างแถวเดียวกันพร้อมกัน (UNIQUE วัน/กลุ่ม/จังหวัด) แถวแรกชนะ แถวหลังไม่ error
         cur.execute(
             """INSERT INTO daily_nlg_local_log
                (date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc,
@@ -2655,14 +2638,15 @@ def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanat
 
 
 REP_HORIZON_FOR_SHAP = 12
-NLG_REGENERATE_ON_INVALID = 1  # ถ้าข้อความไม่ผ่าน validate_health_message ขอ Gemini ใหม่กี่ครั้ง (0 = ไม่ขอใหม่)
+NLG_REGENERATE_ON_INVALID = 1  # ถ้าข้อความไม่ผ่าน validate_health_message ขอข้อความใหม่กี่ครั้ง (0 = ไม่ขอใหม่)
 
 
 def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group="ทั่วไป", details=None, provider=None):
     """สร้างสรุปวันนี้ คืน (daily_avg_pm25, ข้อความ, used_fallback)
 
+    provider: None = ใช้ NLG_PROVIDER, "local" = ใช้ Ollama
     ถ้าส่ง dict มาทาง details จะเติมสิ่งที่ใช้สร้างข้อความลงไป (โมเดล ปัจจัย SHAP ที่อยู่ใน prompt แนวโน้ม
-    จำนวนครั้งที่เรียก Gemini ข้อความที่ถูกปัดตก) maybe_generate_daily_nlg() เก็บลง daily_nlg_log.nlg_inputs"""
+    จำนวนครั้งที่เรียกโมเดลภาษา ข้อความที่ถูกปัดตก) ผู้เรียกเก็บลงคอลัมน์ nlg_inputs ของตารางสรุป"""
     if details is None:
         details = {}
     daily_avg_pm25 = round(sum(f["pm25"] for f in forecast) / len(forecast), 1)
@@ -2694,7 +2678,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
 
     # ชุดเดียวกับที่ _format_shap_factor_lines() ใส่ใน prompt ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
     # ปัจจัยกลุ่มค่าฝุ่นย้อนหลังเก็บค่าของสมาชิกไว้ใน members ด้วย ย้อนดูได้ว่ารวมจากอะไร
-    # factor_grouping แยกแถวหลัง CHANGELOG 334 ออกจากแถวเก่าที่ยังไม่รวมกลุ่ม ตอนวัดผลก่อนและหลัง
+    # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
@@ -2711,8 +2695,8 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
 
     prompt = _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group, trend)
 
-    # ข้อความที่ไม่ผ่านส่วนใหญ่เป็นความผิดพลาดแบบสุ่มของโมเดล (token หลุด พูดระดับผิด) ขอใหม่ได้ 1 ครั้ง
-    # ก่อนตกไปใช้ template ที่ไม่มีคำอธิบายจาก SHAP
+    # ข้อความที่ไม่ผ่านส่วนใหญ่เป็นความผิดพลาดแบบสุ่มของโมเดล (token หลุด พูดระดับผิด) จึงขอใหม่ได้
+    # NLG_REGENERATE_ON_INVALID ครั้ง ก่อนตกไปใช้ template ที่ไม่มีคำอธิบายจาก SHAP
     # ถ้าโมเดลตอบ None ไม่ขอใหม่ เพราะ _call_gemini() ลองซ้ำและใช้โมเดลสำรองไปแล้ว ส่วน local ที่ไม่ตอบ
     # ส่วนใหญ่คือ Ollama ไม่ได้รันหรือ timeout ขอใหม่ก็รอเพิ่มอีกรอบเปล่าๆ
     for attempt in range(1 + NLG_REGENERATE_ON_INVALID):
@@ -2721,7 +2705,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
         details["latency_s"].append(round(time.monotonic() - t0, 2))
         details["attempts"] += 1
         if not message_text:
-            # แถวก่อน CHANGELOG 338 ใช้ "gemini_no_reply" แถวหลังจากนี้ดู provider ประกอบ
+            # โมเดลไม่ตอบ: แถวเก่าใน DB ใช้ค่า "gemini_no_reply" ความหมายเดียวกัน ดู nlg_inputs.provider ว่าเป็นตัวไหน
             details["fallback_reason"] = "llm_no_reply"
             return daily_avg_pm25, _fallback_message(status), True
         message_text, greeting_stripped = _strip_leading_greeting(message_text)
@@ -2731,7 +2715,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
         if is_valid:
             return daily_avg_pm25, final_message, False
         details["rejected"].append(message_text)
-        # log ข้อความที่ Gemini ตอบมาจริงๆ ด้วย ไม่ใช่แค่บอกว่าไม่ผ่าน
+        # log ข้อความที่โมเดลตอบมาจริงๆ ด้วย ไม่ใช่แค่บอกว่าไม่ผ่าน
         # เอาไว้ปรับรายการคำใน PM25_LEVELS/_TREND_CONTRADICTION_KEYWORDS จากของจริง
         action = "ขอข้อความใหม่" if attempt < NLG_REGENERATE_ON_INVALID else "ใช้ fallback template"
         print(f"[nlg-daily] safety check failed (ครั้งที่ {attempt + 1}, level '{status}', trend={trend}) — {action}. "
@@ -2742,7 +2726,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
 
 
 def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_used):
-  
+
     thai_now = get_thai_now()
     if thai_now.hour < 6:
         return
@@ -2767,10 +2751,10 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
 
 
 def start_local_daily_nlg(forecast, feature_row, risk_group, province, model_used, thai_now, date_thai):
-    """สร้างสรุปวันนี้ฉบับ local ลง daily_nlg_local_log แบบรอผล (เหมือนฉบับ Gemini) ถ้ามีแถวแล้วหรือกำลังสร้างอยู่
-    ก็ไม่ทำซ้ำ เดิมทำใน thread พื้นหลัง (CHANGELOG 338) แต่หน้าเว็บโหลดเสร็จก่อนข้อความพร้อม ผู้ใช้คนแรกของ
-    จังหวัด/กลุ่มนั้นเลยเห็น "กำลังเตรียมข้อมูล" จนกว่าจะรีเฟรช (CHANGELOG 339) ผู้ใช้คนแรกของวันจึงรอเพิ่ม
-    ~3 วินาทีบน GPU ถ้า Ollama ไม่ได้เปิด การเชื่อมต่อล้มทันที ไม่ต้องรอ"""
+    """สร้างสรุปวันนี้ฉบับ local ลง daily_nlg_local_log แบบรอผล ถ้ามีแถวแล้วหรือกำลังสร้างอยู่ก็ไม่ทำซ้ำ
+
+    รอผลในคำขอเดียวกัน หน้าเว็บจะได้ข้อความทันที ผู้ใช้คนแรกของวันจึงรอเพิ่มราว 3 วินาทีบน GPU
+    ถ้า Ollama ไม่ได้เปิด การเชื่อมต่อล้มทันที ไม่ต้องรอ"""
     key = (date_thai, risk_group, province)
     with _local_nlg_inflight_lock:
         if key in _local_nlg_inflight:
@@ -2794,7 +2778,7 @@ def _generate_local_daily_nlg_row(forecast, feature_row, risk_group, province, m
         daily_avg_pm25, explanation_text, used_fallback = generate_daily_nlg_explanation(
             forecast, feature_row, model_used, risk_group, details=nlg_inputs, provider="local"
         )
-        # Ollama ไม่ได้เปิด/ไม่ตอบ: ไม่บันทึก template ไว้แทน รอบถัดไป (ชั่วโมงหน้า) จะลองใหม่
+        # Ollama ไม่ได้เปิด/ไม่ตอบ ไม่บันทึก template ไว้แทน รอบถัดไป (ชั่วโมงหน้า) จะลองใหม่
         if nlg_inputs.get("fallback_reason") == "llm_no_reply":
             print(f"[nlg-local] no reply for {date_thai} ({risk_group}, {province}); will retry next round")
             return
@@ -2841,12 +2825,11 @@ def get_today_daily_nlg(risk_group, province, table="daily_nlg_log"):
         "daily_avg_pm25": row["daily_avg_pm25"],
         "explanation": row["explanation_text"],
         "used_fallback": row["used_fallback"],
-        # เวลาที่สร้างสรุปจริง กลุ่มเสี่ยงอื่นนอกจากทั่วไปสร้างตอนมีคนเปิดดูครั้งแรกของวัน ไม่ใช่ 06:00 เสมอ
         "generated_at_th": _daily_nlg_time_th(row.get("generated_at_utc")),
     }
 
 
-MIN_LIVE_FOR_SUMMARY = 5  
+MIN_LIVE_FOR_SUMMARY = 5
 
 
 def summarize_errors(all_errors, live_errors):
@@ -2872,10 +2855,9 @@ def _nan_to_none(x):
 
 
 def get_hourly_weather_cached(province_meta):
-    """fetch_hourly_weather_openmeteo() แบบมีแคช อายุ HOURLY_WEATHER_TTL_S
+    """fetch_hourly_weather_openmeteo() แบบมีแคช อายุ HOURLY_WEATHER_TTL_S กันยิง Open-Meteo ทุกครั้งที่เปิดหน้า
 
-    ก่อนมีแคช ทุกครั้งที่มีคนเปิดหรือรีเฟรชหน้าพยากรณ์จะยิง Open-Meteo ใหม่ จุดนี้กินโควตารายวันมากที่สุด
-    ถ้าดึงใหม่ไม่ได้ (เช่นโควตาหมด) จะใช้ค่าในแคชต่อได้ไม่เกิน HOURLY_WEATHER_STALE_MAX_AGE_H ชม.
+    ถ้าดึงใหม่ไม่ได้ (เช่นโควตาหมด) ใช้ค่าในแคชต่อได้ไม่เกิน HOURLY_WEATHER_STALE_MAX_AGE_H ชม.
     เกินนั้นคืน {} ทำแบบเดียวกับ get_current_weather()
 
     คืน dict ที่ key เป็นเวลา (ปัดลงเป็นชั่วโมง) และ value เป็น (temp, precip_prob, weather_code)"""
@@ -2912,12 +2894,10 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
     ฝั่งอดีตเป็น PM2.5 และอากาศที่วัดได้จริง ฝั่งอนาคตเป็นค่าจาก forecast[] บวกอุณหภูมิกับโอกาสฝนจาก Open-Meteo
     ถ้าพังจะคืน [] หน้าเว็บจะแสดงแบบไม่มีอากาศและไม่มีอดีตแทน /api/forecast ไม่ล้มตาม
 
-    weather_by_hour: ผลของ get_hourly_weather_cached() ที่ดึงไว้แล้วใน build_live_feature_row() พร้อมข้อมูลอื่น
-    เดิมดึงตรงนี้ เลยต้องรอโมเดลทำนายครบ 24 ชม. ก่อน ทั้งที่ไม่ได้ใช้ผลพยากรณ์เลย
+    weather_by_hour: ผลของ get_hourly_weather_cached() ที่ดึงไว้แล้วใน build_live_feature_row()
 
     live_now: ผลของ get_air4thai_live() หรือ None ถ้ามีจะใช้ค่า Air4Thai แค่จุด "ตอนนี้" จุดเดียว
-    ย้อนหลังยังเป็น OpenAQ ทั้งหมด เคยลองใช้ Air4Thai ย้อนหลังด้วย แต่ค่าดิบของ Air4Thai
-    แกว่งมาก ส่วน OpenAQ ที่โมเดลเทรนมาเรียบกว่า ต่อกันแล้วดูไม่เข้ากัน เลยถอยกลับ
+    ย้อนหลังใช้ OpenAQ ทั้งหมด เพราะค่าดิบของ Air4Thai แกว่งมาก ต่อกับเส้นของ OpenAQ แล้วดูไม่เข้ากัน
     แลกกับการที่ก่อนถึงจุด "ตอนนี้" อาจมีช่องว่าง 1-2 ชม. เพราะ OpenAQ ช้ากว่า"""
 
     def weather_at(ts):
@@ -2932,7 +2912,7 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
     # ป้ายเวลาของจุดที่มาจาก OpenAQ (อดีตและ anchor) ต้องบวก OPENAQ_DISPLAY_LABEL_SHIFT_H เสมอ
     # ตอนหาค่า PM2.5 (pm25_by_hour) ยังใช้เวลาดิบ เพราะ OpenAQ เก็บค่าไว้ใต้เวลานั้น
     # แต่ตอนหาค่าอากาศ (weather_at) ต้องใช้เวลาจริง (ts + label_shift) เพราะ Open-Meteo ไม่มีปัญหาแบบ OpenAQ
-    # ถ้าใช้เวลาดิบ อากาศที่โชว์คู่กันจะเป็นของชั่วโมงก่อนหน้า (เจอตอนตรวจหลังแก้ป้ายเวลา)
+    # ถ้าใช้เวลาดิบ อากาศที่โชว์คู่กันจะเป็นของชั่วโมงก่อนหน้า
     label_shift = pd.Timedelta(hours=OPENAQ_DISPLAY_LABEL_SHIFT_H)
     timeline = []
     for k in range(24, 0, -1):
@@ -2950,7 +2930,7 @@ def build_hourly_timeline(weather_by_hour, latest_time, df_observed, forecast, l
     # ถ้า Air4Thai ใหม่กว่า anchor ของ OpenAQ จนตรงกับชั่วโมงของจุดพยากรณ์จุดไหน ให้ย้ายตำแหน่ง "ตอนนี้"
     # ไปที่จุดนั้น กราฟจะได้ตรงกับเวลาจริง
     # ต้องย้าย flag ไม่ใช่เขียนทับป้ายเวลาของจุด anchor เพราะทุกจุดมีเวลาของตัวเองอยู่แล้ว
-    # เคยลองเขียนทับป้ายแล้วเลขชั่วโมงหายหรือซ้ำ จึงถอยกลับ
+    # เขียนทับป้ายจะทำให้เลขชั่วโมงหายหรือซ้ำ
     offset_h = None
     if live_now is not None:
         real_now_hour = live_now["datetime_utc"].floor("h")
@@ -3007,15 +2987,13 @@ def build_live_feature_row(province):
     _t = {}  # ใช้กับ DEBUG_TIMING: ชื่อขั้นตอน -> วินาที
     province_meta = PROVINCES_BY_SLUG[province]
     series_info = {}
-    # target/weather/fire ไม่ได้รอกัน จึงยิงพร้อมกัน
     # weather ใช้ at=None (เวลาตอนนี้) แทนเวลาของ target เพราะ at มีผลแค่ตอนตกไปใช้ climatology
     # ต่างกันเล็กน้อยแต่ไม่ต้องรอ target ก่อน
     _t_parallel0 = time.perf_counter()
     _target_future = _IO_EXECUTOR.submit(get_recent_series, province, strict=True, max_age_s=TARGET_CACHE_TTL_S, info=series_info)
     _weather_future = _IO_EXECUTOR.submit(get_current_weather, province_meta, at=None)
     _fire_future = _IO_EXECUTOR.submit(get_fire_hotspots) if USES_FIRE else None
-    # ดึงอากาศรายชั่วโมง (ใช้แค่กราฟบนหน้าเว็บ) ไว้ตั้งแต่ตรงนี้ เพราะไม่ต้องใช้ผลพยากรณ์
-    # เดิมดึงตอนท้ายใน build_hourly_timeline() เลยต้องรอ 24 horizon เสร็จก่อน
+    # ดึงอากาศรายชั่วโมง (ใช้แค่กราฟบนหน้าเว็บ) ไว้ตั้งแต่ตรงนี้ เพราะไม่ต้องรอผลพยากรณ์
     _hourly_weather_future = _IO_EXECUTOR.submit(get_hourly_weather_cached, province_meta)
 
     df_recent = _target_future.result()
@@ -3147,9 +3125,8 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
         if is_horizon_at_risk(pred, risk_group):
             risk_horizons.append(h)
 
-    # generate_daily_nlg_explanation() ก็เรียก classify_daily_trend() อยู่แล้ว แต่ตรงนี้เรียกทุกครั้งที่ get_forecast()
-    # ส่วนนั้นเรียกวันละครั้ง ไม่ได้รวมให้ใช้ค่าร่วมกัน เพราะเป็น pure function ใส่ forecast เดียวกันได้ผลเหมือนกันอยู่แล้ว
-    # คำนวณนอก if loggable: เพื่อให้ /api/forecast เอาไปแสดงได้ด้วย
+    # คำนวณทุกครั้ง (นอก if loggable) เพราะ /api/forecast ต้องส่งไปแสดงด้วย
+    # generate_daily_nlg_explanation() เรียกซ้ำเองได้ เป็น pure function ใส่ forecast เดียวกันได้ผลเท่ากัน
     trend_direction, trend_period = classify_daily_trend(forecast)
 
     loggable = not target_stale and not imputed and not input_degraded
@@ -3177,9 +3154,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
                                 lambda h: forecast[h - 1]["display_time"])
     transition = latest_level_transition(province)
 
-    # Air4Thai สดกว่า OpenAQ มาก (~28 นาที เทียบกับ ~2.5 ชม.) ใช้แค่แสดงผลตอนนี้ (การ์ดและจุดตอนนี้บนกราฟ)
-    # latest_pm25 ที่เป็นฐานพยากรณ์ยังมาจาก OpenAQ ทั้งหมด เพราะสเกลของ Air4Thai อาจไม่ตรงกับที่โมเดลเทรน
-    # (ดู get_air4thai_live/fetch_air4thai_live_all)
+    # ค่า "ตอนนี้" ใช้ Air4Thai ถ้ามี แค่แสดงผล latest_pm25 ยังมาจาก OpenAQ (ดูคอมเมนต์ที่ AIR4THAI_TTL_S)
     _t0 = time.perf_counter()
     live_now = _air4thai_future.result()
     _t["air4thai"] = time.perf_counter() - _t0
@@ -3234,8 +3209,8 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
             "observed_lag_k": int((pd.Timestamp.now(tz="UTC").floor("h") - pd.Timedelta(hours=1)
                                    - df_observed["datetime_utc"].max()) / pd.Timedelta(hours=1)),
             "target_stale": target_stale,
-            # แหล่งของ PM2.5 (CHANGELOG 172): live|hours_endpoint|stale_cache หายไปตอนลบคอมเมนต์ใน bae2f38 (2026-10-22)
-            # ใส่คืนใน CHANGELOG 345 ป้ายข้อมูลสำรองบนหน้าแรก, log ความหน่วง และสรุปรอบของ scheduler อ่านค่านี้
+            # แหล่งของ PM2.5: live|hours_endpoint|stale_cache ป้ายข้อมูลสำรองบนหน้าแรก, log ความหน่วง
+            # และสรุปรอบของ scheduler อ่านค่านี้
             "series_source": series_info.get("source", "live"),
             "series_age_hours": series_info.get("age_hours", 0.0),
             "weather_source": weather_info["source"],
@@ -3255,7 +3230,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
             },
         },
         "daily_summary": get_today_daily_nlg(risk_group, province),
-        # ฉบับ local ไว้เทียบ (CHANGELOG 338) ปิด NLG_COMPARE_LOCAL = None แล้วหน้าเว็บแสดงข้อความเดียวเหมือนเดิม
+        # ฉบับ local ไว้เทียบ (None ถ้าปิด NLG_COMPARE_LOCAL)
         "daily_summary_local": (dict(get_today_daily_nlg(risk_group, province, table=NLG_LOCAL_TABLE),
                                      model=LOCAL_LLM_MODEL)
                                 if NLG_COMPARE_LOCAL else None),
@@ -3272,10 +3247,11 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
 TARGET_LATENCY_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models", "target_latency_scheduler_log.csv")
 
 
-TARGET_LATENCY_LOG_HEADER_OLD = "measured_utc,province_en,observed_lag_k,target_age_hours,imputed"  
+# ไฟล์ที่สร้างก่อนมีคอลัมน์ series_source จะถูกเปลี่ยน header ให้ตอนเขียนครั้งแรก
+TARGET_LATENCY_LOG_HEADER_OLD = "measured_utc,province_en,observed_lag_k,target_age_hours,imputed"
 TARGET_LATENCY_LOG_HEADER = TARGET_LATENCY_LOG_HEADER_OLD + ",series_source"
-_LATENCY_LOG_LOCK = threading.Lock()  
-_LATENCY_LOG_CHECKED = set()  
+_LATENCY_LOG_LOCK = threading.Lock()
+_LATENCY_LOG_CHECKED = set()
 
 
 def _upgrade_latency_log_header(path):
@@ -3299,7 +3275,7 @@ def log_target_latency(province, data_quality):
                 try:
                     _upgrade_latency_log_header(path)
                 except Exception:
-                    pass  
+                    pass
             _LATENCY_LOG_CHECKED.add(path)
             with open(path, "a", encoding="utf-8", newline="") as f:
                 if new_file:
@@ -3308,7 +3284,7 @@ def log_target_latency(province, data_quality):
                         f"{data_quality.get('observed_lag_k')},{data_quality.get('target_age_hours')},"
                         f"{int(bool(data_quality.get('input_imputed')))},{data_quality.get('series_source', 'live')}\n")
     except Exception:
-        pass
+        pass  # telemetry ต้องไม่ทำให้งานรายชั่วโมงล้ม
 
 
 def scheduled_forecast_job():
@@ -3454,7 +3430,7 @@ def api_auth_logout():
 @login_required
 def api_auth_me():
     user = get_user_by_id(session["user_id"])
-    if user is None:  
+    if user is None:
         session.clear()
         return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
     return jsonify(user), 200
@@ -3554,7 +3530,7 @@ HISTORY_REFRESH_S = 1800         # ดึงซ้ำไม่เกินคร
 HISTORY_RETRY_AFTER_FAIL_S = 120
 HISTORY_REFETCH_TAIL_H = 48      # ดึงซ้ำช่วงท้าย เผื่อ OpenAQ ส่งค่าบางชั่วโมงมาช้า
 # ชั่วโมงล่าสุดใน DB (datetimeFrom) ตามหลังตอนนี้เกินเท่านี้ = ข้อมูลค้าง ต้องรอดึงก่อนตอบ
-# ปกติ /hours ตามหลังได้ถึงราว 3 ชม. (วัด 2026-12-03: 01:05 ไทยยังมีถึงแค่ datetimeFrom 22:00)
+# ปกติ /hours ตามหลังได้ถึงราว 3 ชม.
 # ตั้งที่ 4 จะได้ไม่ต้องรอ OpenAQ ในภาวะปกติ รอเฉพาะเมื่อค้างจริง
 HISTORY_SYNC_IF_BEHIND_H = 4
 _HISTORY_FETCHED_AT = {}        # province -> time.monotonic() ของการดึงที่สำเร็จล่าสุด
@@ -3812,7 +3788,7 @@ def api_pm25_history_ranking():
     })
 
 
-# ===== หน้าข่าว: หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News RSS (CHANGELOG 326) =====
+# ===== หน้าข่าว: หัวข้อข่าวฝุ่นในภาคอีสานจาก Google News RSS =====
 # แสดงแค่หัวข้อ สำนักข่าว เวลา และลิงก์ออกไปอ่านที่ต้นทาง ไม่เก็บลง DB ไม่ดึงใน scheduler
 # ข่าวชุดเดียวใช้ร่วมทุกจังหวัด (ข่าวรายจังหวัดมีน้อยมาก) จังหวัดที่เลือกมีผลแค่การติดป้าย
 
@@ -3825,7 +3801,7 @@ NEWS_LINK_PREFIX = "https://news.google.com/"
 _NEWS_BREAKER = _CircuitBreaker("google-news", threshold=3, cooldown_s=300)
 
 # Google จับคำจากเนื้อข่าวด้วย จึงกรองหัวข้อซ้ำอีกชั้น ไม่งั้นข่าวฝุ่นกรุงเทพฯ หรือข่าวอีสานเรื่องอื่นหลุดเข้ามา
-# "ฝุ่นตลบ" เป็นสำนวน (เจอจริงในข่าวห้างที่โคราช) ไม่นับเป็นข่าวฝุ่น
+# "ฝุ่นตลบ" เป็นสำนวน ไม่นับเป็นข่าวฝุ่น
 NEWS_DUST_RE = re.compile(r"PM ?2\.5|ฝุ่น(?!ตลบ)|หมอกควัน|คุณภาพอากาศ|ไฟป่า|จุดความร้อน|AQI", re.IGNORECASE)
 NEWS_REGION_TERMS = ("ภาคตะวันออกเฉียงเหนือ", "อีสาน")
 # ชื่อเรียกสั้นที่ข่าวใช้บ่อย เรียงคำยาวไว้ก่อน (ใช้เลือกคำไฮไลต์)
@@ -3843,7 +3819,7 @@ NEWS_PROVINCE_TERMS = {
 }
 NEWS_EXCLUDED_SOURCES = {"Facebook", "YouTube", "TikTok", "Instagram", "X"}
 
-# ป้ายประเภทข่าว (CHANGELOG 332) เช็กตามลำดับ เจออันแรกก็ใช้อันนั้น ไม่เข้าข้อไหนเลยเป็น "pm" (ค่าฝุ่น)
+# ป้ายประเภทข่าว เช็กตามลำดับ เจออันแรกก็ใช้อันนั้น ไม่เข้าข้อไหนเลยเป็น "pm" (ค่าฝุ่น)
 # ไม่ใส่ "จ่อ"/"คาด" ในคำเตือน เพราะข่าวรายงานค่าฝุ่นชอบมีท้ายว่า "กทม. จ่อฝุ่นเพิ่ม"
 NEWS_CATEGORY_RULES = (
     ("measure", re.compile(r"ผู้ว่า|ประกาศ|ประชุม|มาตรการ|ห้ามเผา|รับมือ|คิกออฟ|เขตควบคุม|ปลอดการเผา|ลดการเผา")),
@@ -3892,8 +3868,8 @@ def news_source_display(source):
 
 
 def _news_queries():
-    """คำค้นต่อรอบ: ระดับภาค 1 คำค้น + ชื่อจังหวัดรวมกันด้วย OR กลุ่มละ 5 จังหวัด
-    (ค้นทีละจังหวัดได้ข่าวน้อยหรือไม่ได้เลย ลองแล้ว 2026-12-07)"""
+    """คำค้นต่อรอบ: ระดับภาค 1 คำค้น + ชื่อจังหวัดรวมกันด้วย OR กลุ่มละ 6 ชื่อ
+    (ค้นทีละจังหวัดได้ข่าวน้อยหรือไม่ได้เลย)"""
     dust = '(ฝุ่น OR PM2.5 OR หมอกควัน OR "คุณภาพอากาศ")'
     window = f"when:{NEWS_WINDOW_DAYS}d"
     queries = [f'{dust} (อีสาน OR "ภาคตะวันออกเฉียงเหนือ") {window}']
@@ -3961,7 +3937,7 @@ def filter_news_items(items, now):
             "source_display": news_source_display(it["source"]),
             "published_utc": it["published_utc"].isoformat(),
             "provinces": provinces,
-            "province_terms": province_terms,  # หน้าเว็บไฮไลต์เฉพาะคำของจังหวัดที่เลือก (CHANGELOG 332)
+            "province_terms": province_terms,  # หน้าเว็บไฮไลต์เฉพาะคำของจังหวัดที่เลือก
             "terms": terms,
             "category": news_category(title),
         })
@@ -4093,10 +4069,9 @@ def api_provinces_overview():
                 "forecast_pm25": None, "forecast_status": None,
                 "forecast_target_time_th": None, "forecast_model_used": None,
             }
-            # ค่าตอนนี้บนหมุดใช้ Air4Thai ชุดเดียวกับการ์ด "PM2.5 ตอนนี้" (get_forecast/api_current_pm25, CHANGELOG 185)
-            # เดิมใช้ latest_pm25 ใน notification_log ซึ่งเป็น OpenAQ (ค่าเฉลี่ย 24 ชม. แบบเลื่อน) จากรอบพยากรณ์ล่าสุด
-            # วัดแล้วต่างจากค่ารายชั่วโมงเฉลี่ย 5.3 µg/m³ และสีระดับไม่ตรงกัน 35% ของชั่วโมง (CHANGELOG 325)
-            # แคช Air4Thai 10 นาที คำขอเดียวได้ทุกจังหวัด ดึงไม่ได้หรือไม่มีจังหวัดนี้ใช้ค่าเดิมจาก notification_log
+            # ค่าตอนนี้บนหมุดใช้ Air4Thai ชุดเดียวกับการ์ด "PM2.5 ตอนนี้" (get_forecast/api_current_pm25) สองที่จะได้ตรงกัน
+            # ถ้าใช้ latest_pm25 จาก notification_log (OpenAQ ของรอบพยากรณ์ล่าสุด) สีระดับจะไม่ตรงกับการ์ดบ่อย
+            # ดึง Air4Thai ไม่ได้หรือไม่มีจังหวัดนี้ ใช้ค่าเดิมจาก notification_log
             live = air4thai_all.get(p["province_en"])
             current_snapshot = current_by_province.get(p["province_en"])
             if live is not None:
@@ -4146,11 +4121,10 @@ SHAP_API_TOP_N = 5  # 5 อันพอให้เห็นทั้งปั�
 
 @app.route("/api/forecast/shap", methods=["GET"])
 def api_forecast_shap():
-    """อธิบายค่าพยากรณ์ของชั่วโมงที่ผู้ใช้กดเลือกบน Dashboard ด้วย SHAP
+    """อธิบายค่าพยากรณ์ของชั่วโมงที่เลือกบน Dashboard ด้วย SHAP ว่าปัจจัยไหนมีผล
 
-    ทำตามคอมเมนต์กรรมการที่อยากให้กราฟ Actual vs Predicted บอกได้ว่าปัจจัยไหนมีผล
-    แยกออกจาก /api/forecast เพราะ SHAP คำนวณหนัก จึงคำนวณเฉพาะชั่วโมงที่ผู้ใช้กดดูจริง
-    (daily NLG เองก็ใช้แค่ชั่วโมงเดียวเป็นตัวแทน ดู REP_HORIZON_FOR_SHAP)"""
+    แยกออกจาก /api/forecast เพราะ SHAP คำนวณหนัก จึงคำนวณเฉพาะชั่วโมงที่ถูกกดดูจริง
+    (สรุปวันนี้ใช้แค่ชั่วโมงเดียวเป็นตัวแทน ดู REP_HORIZON_FOR_SHAP)"""
     try:
         province = resolve_province_from_request()
         horizon = request.args.get("horizon", type=int)
@@ -4186,8 +4160,7 @@ def api_forecast_shap():
 def api_current_pm25():
     try:
         province = resolve_province_from_request()
-        # ใช้ Air4Thai ก่อนเพราะสดกว่า (~28 นาที เทียบกับ ~2.5 ชม.) ถ้าไม่ได้หรือไม่มีจังหวัดนี้
-        # ค่อยใช้ OpenAQ ข้างล่างแบบเดิม (error และ 503 เหมือนเดิม)
+        # ใช้ Air4Thai ก่อน (สดกว่า) ถ้าไม่ได้หรือไม่มีจังหวัดนี้ค่อยใช้ OpenAQ ข้างล่าง
         live = get_air4thai_live(province)
         if live is not None:
             return jsonify({
@@ -4242,9 +4215,8 @@ def _level_transition_for(snapshots, idx):
 
 
 # กระดิ่งแสดง "ระดับเปลี่ยน" ในส่วนตอนนี้นานสุดกี่ชั่วโมง นับจากเวลาของข้อมูล
-# เดิมค้างจนกว่าจะมีแถวใหม่ ถ้าสถานีเงียบนาน เรื่องเมื่อวานจะขึ้นเป็นตอนนี้
-# OpenAQ ช้า ~1-2 ชม. อยู่แล้ว ผู้ใช้จึงเห็นจริงราว 1-2 ชม. ผู้ใช้เลือก 3 ชม.
-# ใช้กับกระดิ่งอย่างเดียว ประวัติ (/api/notifications) และ Web Push ไม่ใช้ค่านี้
+# ถ้าไม่จำกัด สถานีที่เงียบนานจะทำให้เรื่องเมื่อวานขึ้นเป็นตอนนี้ (ข้อมูล OpenAQ ช้าอยู่แล้ว 1-2 ชม.
+# ผู้ใช้จึงเห็นป้ายนี้จริงราว 1-2 ชม.) ใช้กับกระดิ่งอย่างเดียว ประวัติและ Web Push ไม่ใช้ค่านี้
 TRANSITION_DISPLAY_MAX_AGE_H = 3
 
 
@@ -4310,10 +4282,7 @@ def _horizon_display_time(recorded_at_utc, horizon):
 
 def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
     """สร้างคำเตือนฝุ่นสูงก้อนเดียว ใช้ร่วมกันทั้ง /api/forecast, /api/notifications/status และ Web Push
-    ข้อความจะได้ตรงกันทุกที่
-
-    เดิมมีแบนเนอร์ 2 อัน คือ "ฝุ่นจะเกินเกณฑ์ HH:MM" กับ "ช่วงนี้ฝุ่นอยู่ในระดับสูง" ซึ่งซ้ำกัน
-    และไม่บอกว่าเกินสำหรับใครหรือถึงเมื่อไหร่
+    ข้อความจะได้ตรงกันทุกที่ และบอกว่าเกินสำหรับใคร ตั้งแต่เมื่อไหร่ถึงเมื่อไหร่
 
     display_time_for(h) คืนเวลา "HH:MM" ของ horizon h รับเป็นฟังก์ชันเพราะแต่ละ endpoint คิดเวลาไม่เหมือนกัน
 
@@ -4324,9 +4293,8 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
         (None ถ้าเกินแค่ตอนนี้ แล้วชั่วโมงหน้าไม่เกินแล้ว)
       through_window_end: เกินยาวไปถึงชั่วโมงที่ 24 (แสดงเป็น ตลอด 24 ชม. ข้างหน้า)
       start_tomorrow / until_tomorrow: เวลาเริ่ม/จบของช่วงแรกเป็นของพรุ่งนี้ (ข้ามเที่ยงคืน)
-      later_periods: ช่วงเสี่ยงอื่นที่มาหลังช่วงแรก (CHANGELOG 303) list ของ
-        {start_display_time, end_display_time (None ถ้าชั่วโมงเดียว), start_tomorrow, end_tomorrow}
-        เดิมคำเตือนบอกแค่ช่วงแรก แต่ประวัติแสดงทุกช่วง ผู้ใช้เห็นสองที่ไม่ตรงกัน"""
+      later_periods: ช่วงเสี่ยงอื่นที่มาหลังช่วงแรก list ของ
+        {start_display_time, end_display_time (None ถ้าชั่วโมงเดียว), start_tomorrow, end_tomorrow}"""
     hs = set(risk_horizons)
     if not current_at_risk and not hs:
         return None
@@ -4364,7 +4332,7 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
         "start_display_time": display_time_for(start) if start else None,
         "until_horizon": end or None,
         "until_display_time": display_time_for(end) if end else None,
-        # ช่วงแรกข้ามเที่ยงคืนไหม เดิมมีแค่ใน later_periods หัวข้อจึงขึ้น "ช่วง 16:00 น." ตอน 22:00 โดยไม่บอกว่าพรุ่งนี้
+        # ช่วงแรกข้ามเที่ยงคืนไหม หัวข้อจะได้บอกว่าเป็นของพรุ่งนี้
         "start_tomorrow": bool(start) and is_tomorrow(start),
         "until_tomorrow": bool(end) and is_tomorrow(end),
         "through_window_end": end == 24,
@@ -4373,7 +4341,7 @@ def risk_alert_for(current_at_risk, risk_horizons, display_time_for):
 
 
 # คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นข้อความเตือน ("{who} ควรระวังฝุ่นตอนนี้") หน้าเว็บมีตารางเดียวกันใน notifications.js
-# กลุ่มทั่วไปใช้คำว่า "ทุกคน" (ผู้ใช้เลือก 2026-11-24)
+# กลุ่มทั่วไปใช้คำว่า "ทุกคน"
 _RISK_WHO_TH = {"ทั่วไป": "ทุกคน", "เด็ก-ผู้สูงอายุ": "เด็กและผู้สูงอายุ", "มีโรคประจำตัว": "ผู้มีโรคประจำตัว"}
 
 
@@ -4384,11 +4352,11 @@ def risk_alert_text_th(alert, risk_group):
     เพราะ JS กับ Python ใช้โค้ดร่วมกันไม่ได้ แก้ที่หนึ่งต้องแก้อีกที่ด้วย
 
     ช่วงเสี่ยงอื่นหลังช่วงแรก (later_periods) push ไม่มีที่แสดงเป็นป้ายเวลาแบบในแอป
-    จึงต่อท้ายบรรทัดรองเป็นจำนวนช่วงแทน (CHANGELOG 303)"""
+    จึงต่อท้ายบรรทัดรองเป็นจำนวนช่วงแทน"""
     title, sub = _risk_alert_main_text_th(alert, risk_group)
     n_later = len(alert.get("later_periods") or [])
     if n_later:
-        sub = f"{sub} · หลังจากนั้นยังมีอีก {n_later} ช่วง"
+        sub = f"{sub} หลังจากนั้นยังมีอีก {n_later} ช่วง"
     return title, sub
 
 
@@ -4407,10 +4375,9 @@ def _risk_alert_main_text_th(alert, risk_group):
         else:
             sub = "คาดว่าจะลดลงภายในชั่วโมงหน้า"
         return title, sub
-    # ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร (CHANGELOG 302)
-    # เดิมเขียน "ตั้งแต่ 20:00 ... ไปจนถึง 20:00" เมื่อเกินแค่ชั่วโมงเดียว และใช้คำว่า "สูงแบบนี้" ทั้งที่ตอนนี้ยังไม่สูง
-    # ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ผู้ใช้อ่านตัวเลขสองชุดแล้วสับสน
-    # เวลาเริ่มบอก "วันนี้"/"พรุ่งนี้" เสมอ (ผู้ใช้ขอ) เวลาจบใส่ "พรุ่งนี้" เฉพาะเมื่อช่วงข้ามเที่ยงคืน
+    # ยังไม่เกินตอนนี้: หัวข้อบอกว่าระวังเมื่อไร บรรทัดรองบอกว่าสูงอยู่นานเท่าไร
+    # ไม่ใส่ "อีก N ชม." เพราะหัวข้อบอกเวลาอยู่แล้ว ตัวเลขสองชุดอ่านแล้วสับสน
+    # เวลาเริ่มบอก "วันนี้"/"พรุ่งนี้" เสมอ เวลาจบใส่ "พรุ่งนี้" เฉพาะเมื่อช่วงข้ามเที่ยงคืน
     start_tmr = bool(alert.get("start_tomorrow"))
     start = _day_th(start_tmr) + alert["start_display_time"]
     until = alert["until_display_time"]
@@ -4485,18 +4452,15 @@ def send_push(endpoint, p256dh, auth, title, body, tag, url="/notifications", in
             print(f"[push] ส่งไม่สำเร็จ ({endpoint[:40]}...): {e}")
         return False
     except Exception as e:
-        # error อื่นที่ไม่ใช่ WebPushException เช่นเน็ตหลุดหรือ timeout ใน pywebpush เดิมหลุดออกไปข้างนอก
-        # ทำให้เครื่องที่เหลือของจังหวัดนั้นไม่ได้ส่งทั้งรอบ ตอนนี้คืน False แล้วลองใหม่รอบหน้า
+        # error อื่นที่ไม่ใช่ WebPushException เช่นเน็ตหลุดหรือ timeout ต้องไม่หลุดออกไป ไม่งั้นเครื่องที่เหลือ
+        # ของจังหวัดนั้นจะไม่ได้ส่งทั้งรอบ คืน False แล้วลองใหม่รอบหน้า
         info["error_type"] = type(e).__name__
         print(f"[push] ส่งไม่สำเร็จ ({type(e).__name__})")
         return False
 
 
 def push_click_url(province):
-    """ลิงก์ที่เปิดเมื่อกด push แนบจังหวัดของ push ไปด้วย
-
-    เดิมเปิด /notifications เฉยๆ หน้านั้นเลยแสดงจังหวัดหลักหรือจังหวัดที่ดูค้างไว้
-    บางทีไม่ตรงกับ push เช่น push ของอุดรฯ แต่เปิดมาเจอขอนแก่น"""
+    """ลิงก์ที่เปิดเมื่อกด push แนบจังหวัดของ push ไปด้วย หน้าที่เปิดจะได้แสดงจังหวัดเดียวกับ push"""
     return f"/notifications?province={quote(province, safe='')}"
 
 
@@ -4578,8 +4542,8 @@ def _push_payload_for(condition, risk_group, transition, min_risk_horizon, min_r
 def _push_imminent_value(current_at_risk, risk_imminent):
     """ค่า dedup ของ push "ใกล้ถึงช่วงเสี่ยงแล้ว"
 
-    - ใช้ค่าคงที่ "active" แทนเลข horizon เดิมใช้เลข พอ 'อีก 2 ชม.' กลายเป็น 'อีก 1 ชม.' ก็นับเป็นค่าใหม่
-      แล้วส่งซ้ำ ตอนนี้ส่งครั้งเดียวต่อช่วง และล้างค่าเมื่อพยากรณ์ไม่มีช่วงเสี่ยงใน 2 ชม. แล้ว
+    - ใช้ค่าคงที่ "active" แทนเลข horizon ไม่งั้นพอ 'อีก 2 ชม.' กลายเป็น 'อีก 1 ชม.' จะนับเป็นค่าใหม่แล้วส่งซ้ำ
+      จึงส่งครั้งเดียวต่อช่วง และล้างค่าเมื่อพยากรณ์ไม่มีช่วงเสี่ยงใน 2 ชม. แล้ว
     - ถ้าตอนนี้ฝุ่นเกินอยู่แล้วจะไม่ส่ง เพราะ push "ควรระวังฝุ่นตอนนี้" บอกไปแล้ว
       ส่ง "ตั้งแต่ … (อีก 1 ชม.)" ตามมาอีกจะซ้ำและขัดกันเอง"""
     return "active" if (risk_imminent and not current_at_risk) else None
@@ -4660,7 +4624,7 @@ def dispatch_push_for_province(province, now_utc=None):
                                     lambda h: _horizon_display_time(recorded_at_utc, h))
         imminent_value = _push_imminent_value(current_at_risk, risk_imminent)
 
-        # ช่วงที่ฝุ่นจะลดลงยังเกินเกณฑ์ของกลุ่มนี้ ไม่ส่ง "แนวโน้มฝุ่นดีขึ้น" (CHANGELOG 341) ข่าวดีที่ยังอันตรายอยู่
+        # ช่วงที่ฝุ่นจะลดลงยังเกินเกณฑ์ของกลุ่มนี้ ไม่ส่ง "แนวโน้มฝุ่นดีขึ้น" ข่าวดีที่ยังอันตรายอยู่
         # ทำให้เข้าใจผิดว่าปลอดภัย คำเตือน threshold บอกเรื่องฝุ่นสูงไว้แล้ว
         trend_event = None if trend_period_at_risk(recorded_at_utc, trend_period, risk_horizons) else trend_value
         events = {
@@ -4668,7 +4632,7 @@ def dispatch_push_for_province(province, now_utc=None):
             "transition": transition_value,
             "imminent": imminent_value,
             "trend": trend_event,
-            # "silence" (สถานีเงียบเกิน TARGET_STALE_HOURS) เตือนแค่ในแอป ไม่ส่ง push แล้ว
+            # "silence" (สถานีเงียบเกิน TARGET_STALE_HOURS) เตือนแค่ในแอป ไม่ส่ง push
         }
 
         new_state = dict(dedup_state or {})
@@ -4809,9 +4773,8 @@ def move_push_subscriptions_with_home(user_id, old_home, new_home):
 def api_push_link_user():
     """ผูก subscription ของเครื่องนี้กับผู้ใช้ที่ล็อกอินอยู่ หรือ null ถ้าเป็น guest
 
-    หน้าเว็บเรียกหลัง login, register, logout และตอนเปิดแอป เดิม user_id ถูกตั้งแค่ตอนกดเปิดแจ้งเตือน
-    ถ้าเปิดตอนเป็น guest แล้วค่อยล็อกอินเป็นกลุ่มผู้มีโรคประจำตัว push ยังใช้เกณฑ์ทั่วไป (37.5)
-    ขณะที่ในแอปใช้ 27.5
+    หน้าเว็บเรียกหลัง login, register, logout และตอนเปิดแอป push จะได้ใช้เกณฑ์ของกลุ่มเสี่ยงตามบัญชีปัจจุบัน
+    ถ้าผูกแค่ตอนกดเปิดแจ้งเตือน คนที่เปิดตอนเป็น guest แล้วค่อยล็อกอินจะได้เกณฑ์ทั่วไป (37.5) ตลอด
 
     ไม่ล้าง push_dedup_state เพราะเงื่อนไขที่กลุ่มใหม่เข้าเกณฑ์แต่กลุ่มเดิมไม่เข้า ค่ายังเป็น None อยู่แล้ว
     รอบหน้าก็จะส่งเอง ส่วนอันที่ส่งไปแล้วก็ไม่ควรส่งซ้ำ
@@ -4899,8 +4862,6 @@ def api_notifications():
             (province, NOTIF_SCAN_WINDOW),
         )
         snapshots = cur.fetchall()
-        # _level_transition_for() กับ _recent_levels() อ่านแค่ 2 คอลัมน์แรก (recorded_at_utc, latest_pm25)
-        # ส่ง snapshots ทั้งก้อนไปได้เลย ไม่ต้อง slice
 
         results = []
         for i, (recorded_at_utc, latest_pm25, trend_direction, trend_period) in enumerate(snapshots):
@@ -4916,7 +4877,7 @@ def api_notifications():
             transition = _level_transition_for(snapshots, i)
             improving = trend_direction == "down"
 
-            # เดิมโชว์แค่แถวที่เสี่ยง ตอนนี้โชว์แถวที่มีเรื่องน่าสนใจด้วย (ระดับเปลี่ยน เสี่ยงจริง แนวโน้มดีขึ้น)
+            # โชว์แถวที่มีเรื่องน่าสนใจ (ระดับเปลี่ยน เสี่ยงจริง แนวโน้มดีขึ้น) ไม่ใช่แค่แถวที่เสี่ยง
             # เรื่องสถานีเงียบไม่เกี่ยวกับ endpoint นี้ (ดู api_notifications_status())
             current_at_risk = is_current_at_risk(latest_pm25, risk_group)
             if not (current_at_risk or risk_horizons or transition or improving):
@@ -5031,8 +4992,8 @@ def api_notifications_status():
         return jsonify({"error": str(e)}), 500
 
 
-# หน้าเปรียบเทียบ (CHANGELOG 329): scope=current นับเฉพาะรุ่นที่ deploy อยู่ (v3 + naive_fallback ตั้งแต่ v3 เริ่มลง log)
-# และ live ล้วน ส่วน scope=all (ค่าเริ่มต้น) คือพฤติกรรมเดิม รวมทุกรุ่นตั้งแต่เริ่มเก็บ
+# หน้าเปรียบเทียบ: scope=current นับเฉพาะรุ่นที่ deploy อยู่ (v3 + naive_fallback ตั้งแต่ v3 เริ่มลง log)
+# และ live ล้วน ส่วน scope=all (ค่าเริ่มต้น) รวมทุกรุ่นตั้งแต่เริ่มเก็บ
 # naive_fallback ไม่มีชื่อรุ่นติดมา จึงต้องตัดด้วยเวลา แถว v3 แถวแรกคือ 2026-09-19T13:00 UTC (ก่อนหน้านั้นเป็น v2)
 COMPARISON_CURRENT_SINCE_UTC = "2026-09-19T13:00:00+00:00"
 COMPARISON_MAX_DAYS = 90
@@ -5085,7 +5046,7 @@ def api_comparison():
             return jsonify({"error": "horizon ต้องอยู่ระหว่าง 1-24"}), 400
 
         model = request.args.get("model", "all")
-        # ยังรับชื่อรุ่นเก่า (lightgbm_pooled/xgboost_pooled) เพราะแถวเก่าใน prediction_log ใช้ชื่อพวกนี้
+        # ยังรับชื่อรุ่นเก่า (pooled และ pooled_v2) เพราะแถวเก่าใน prediction_log ใช้ชื่อพวกนี้
         valid_models = ("all", MODEL_LGB, MODEL_XGB, "lightgbm_pooled_v2", "xgboost_pooled_v2", "lightgbm_pooled", "xgboost_pooled", MODEL_NAIVE)
         if model not in valid_models:
             return jsonify({"error": "model ต้องเป็น " + "/".join(valid_models)}), 400
@@ -5103,7 +5064,7 @@ def api_comparison():
 
         conn = get_db_connection()
         cur = conn.cursor()
-        # ไม่มี calibration แล้ว แถวใหม่ actual_pm25_calibrated เท่ากับ actual_pm25 เสมอ
+        # actual_pm25_calibrated ของแถวใหม่เท่ากับ actual_pm25 (ไม่มี calibration) แถวเก่ามีค่าที่ calibrate จริง
         calibrated_expr = "COALESCE(actual_pm25_calibrated, actual_pm25)"
         cur.execute(
             f"""SELECT target_time_utc, predicted_pm25, actual_pm25, {calibrated_expr},
@@ -5318,7 +5279,7 @@ if __name__ == "__main__":
             "interval",
             hours=1,
             id="hourly_forecast",
-            next_run_time=pd.Timestamp.now(),  
+            next_run_time=pd.Timestamp.now(),
         )
         scheduler.start()
         print("[scheduler] started - auto forecast every 1 hour")
@@ -5327,10 +5288,10 @@ if __name__ == "__main__":
     # ตั้ง PORT ผ่าน env var ได้ ใช้ตอนไล่ปัญหาแคช service worker บนมือถือ เปลี่ยน port ก็ได้ origin ใหม่ แคชใหม่
     # ไม่ต้องพึ่งการล้างแคชบนเครื่อง ซึ่งบางทีไม่ได้ผลบน iOS Web Clip ไม่ตั้งก็ใช้ 5000
     port = int(os.environ.get("PORT", 5000))
-    # HTTPS=1 เปิด cert แบบ self-signed ไว้ทดสอบ เพราะ Notification/PushManager/serviceWorker ใช้ได้แค่ใน secure context
-    # (HTTPS หรือ localhost) ถ้าเข้าทาง IP ในวงแลนด้วย http:// จะไม่มีหน้าขออนุญาตแจ้งเตือนขึ้นเลย
-    # ถ้ามีไฟล์จาก scripts/tools/generate_dev_cert.py จะใช้ไฟล์นั้น ไม่ต้องกดผ่านคำเตือน cert ใหม่ทุกครั้งที่ restart
-    # แบบ adhoc ที่ Werkzeug สร้าง cert ใหม่ทุกรอบ ถ้าไม่มีไฟล์ค่อยใช้ adhoc
+    # HTTPS=1 เปิด HTTPS ไว้ทดสอบ เพราะ Notification/PushManager/serviceWorker ใช้ได้แค่ใน secure context
+    # (HTTPS หรือ localhost) เข้าทาง IP ในวงแลนด้วย http:// จะไม่มีหน้าขออนุญาตแจ้งเตือนเลย
+    # ใช้ cert จาก scripts/tools/generate_dev_cert.py ถ้ามี จะได้ไม่ต้องกดผ่านคำเตือนใหม่ทุกครั้งที่ restart
+    # ถ้าไม่มีไฟล์ ใช้ adhoc ที่ Werkzeug สร้าง cert ใหม่ทุกรอบ
     _dev_cert = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_cert.pem")
     _dev_key = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dev_key.pem")
     if os.environ.get("HTTPS") != "1":

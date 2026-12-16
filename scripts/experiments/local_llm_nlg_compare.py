@@ -5,8 +5,8 @@
 สคริปต์นี้ใช้ prompt / ตัวตรวจข้อความ / template ของ app.py ตรงๆ ไม่เขียนแยก ผลจึงเทียบกับระบบจริงได้
 
 ชุดข้อมูล
-- real: แถว daily_nlg_log ที่มี nlg_inputs (หลัง CHANGELOG 301) สร้าง prompt ใหม่ด้วยโค้ดปัจจุบัน
-  (แถวก่อน CHANGELOG 334 จึงได้ prompt แบบรวมกลุ่มค่าฝุ่นย้อนหลังเหมือนกันทุกตัวเลือก)
+- real: แถว daily_nlg_log ที่มี nlg_inputs (แถวที่มีการเก็บ nlg_inputs) สร้าง prompt ใหม่ด้วยโค้ดปัจจุบัน
+  (แถวที่สร้างก่อนการรวมกลุ่มค่าฝุ่นย้อนหลังจึงได้ prompt แบบรวมกลุ่มค่าฝุ่นย้อนหลังเหมือนกันทุกตัวเลือก)
   แถวหลัง 334 จำนวน FEW_SHOT_POOL_SIZE แถวกันไว้เป็นคลังตัวอย่าง few-shot ไม่เอามาวัดผล
 - stress: ใช้ปัจจัยจากแถวจริง แต่เปลี่ยนค่าเฉลี่ย/ระดับ/แนวโน้ม/กลุ่มเสี่ยง ให้ครอบคลุมระดับสูงที่ธันวาคมยังไม่มี
 
@@ -130,7 +130,7 @@ def build_cases(app):
     real = load_real_rows(app)
     rng = np.random.default_rng(SEED)
 
-    # คลัง few-shot: แถวหลัง CHANGELOG 334 ที่ Gemini ตอบผ่านตั้งแต่ครั้งแรก (ข้อความได้จาก prompt แบบปัจจุบันแล้ว)
+    # คลัง few-shot: แถวที่รวมกลุ่มค่าฝุ่นย้อนหลังแล้วที่ Gemini ตอบผ่านตั้งแต่ครั้งแรก (ข้อความได้จาก prompt แบบปัจจุบันแล้ว)
     post334 = real[real["nlg_inputs"].apply(lambda d: "factor_grouping" in d)
                    & ~real["used_fallback"].astype(bool)]
     post334 = post334[post334["nlg_inputs"].apply(lambda d: d.get("attempts") == 1)]
@@ -493,7 +493,7 @@ def cmd_examples():
 
 
 def cmd_export_fewshot():
-    """เขียนตัวอย่าง few-shot ชุดที่ใช้ในการทดลอง (typhoon2-8b-fewshot) เป็น JSON ให้ app.py โหลด (CHANGELOG 338)
+    """เขียนตัวอย่าง few-shot ชุดที่ใช้ในการทดลอง (typhoon2-8b-fewshot) เป็น JSON ให้ app.py โหลด
     ใช้ชุดเดียวกับการทดลองทุกตัวอักษร ผลที่วัดไว้จึงใช้กับระบบจริงได้"""
     app = load_app()
     _, pool = build_cases(app)

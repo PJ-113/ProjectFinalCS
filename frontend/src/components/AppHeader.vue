@@ -20,7 +20,7 @@ import {
 import { useRouter } from 'vue-router'
 import { provinceState, fetchProvinces, selectProvince } from '../provinces'
 import { t, provinceName } from '../i18n'
-// ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/ ไม่ใช้ src/assets/logo-icon.svg ซึ่งเป็นโลโก้เก่า
+// ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/
 const logoIcon = '/pwa-192x192.png'
 
 // เปิด/ปิดปุ่ม login, register, ตั้งค่า และกระดิ่ง
@@ -76,7 +76,7 @@ watch(() => authState.user?.home_province, () => {
 
 const router = useRouter()
 
-// ชื่อจังหวัดที่หัวกล่องกระดิ่ง (CHANGELOG 307) กระดิ่งเฝ้าจังหวัดหลักถ้าตั้งไว้ ไม่งั้นจังหวัดที่เปิดดู
+// ชื่อจังหวัดที่หัวกล่องกระดิ่ง กระดิ่งเฝ้าจังหวัดหลักถ้าตั้งไว้ ไม่งั้นจังหวัดที่เปิดดู
 // (เงื่อนไขเดียวกับ refreshNotificationWatch และ toggleNotif) ใส่ไว้เพราะคนที่เปิดดูจังหวัดอื่น
 // อาจคิดว่าคำเตือนในกระดิ่งเป็นของจังหวัดที่เปิดดูอยู่
 const bellProvinceName = computed(() => {
@@ -84,7 +84,7 @@ const bellProvinceName = computed(() => {
   return provinceName(provinceState.list.find((p) => p.province_en === slug))
 })
 
-// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน: ไปกราฟรายชั่วโมงของจังหวัดที่กระดิ่งเฝ้าอยู่ (CHANGELOG 303)
+// ลิงก์ "ดูช่วงเสี่ยงอีก N ช่วง" ในคำเตือน: ไปกราฟรายชั่วโมงของจังหวัดที่กระดิ่งเฝ้าอยู่
 // กระดิ่งเฝ้า home_province ซึ่งอาจไม่ใช่จังหวัดที่หน้าแรกเปิดอยู่ จึงสลับจังหวัดก่อน ไม่งั้นจะไปเจอกราฟจังหวัดอื่น
 function goToLaterRisk() {
   notifOpen.value = false
@@ -146,9 +146,7 @@ const historyItems = computed(() =>
           </div>
           <div v-if="notificationState.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <template v-else>
-            <!-- คำเตือนฝุ่นสูงข้อความเดียว แทนกล่อง "ใกล้ถึงช่วงเสี่ยง" กับ "ช่วงนี้ฝุ่นสูง" ที่เคยแยกกัน
-                 ใช้ builder ตัวเดียวกับแบนเนอร์หน้าแรก กล่องเดิมส่ง notificationState (camelCase) เข้า builder ที่อ่าน
-                 snake_case เลยขึ้น undefined/{time} ตอนรวมก็แก้ไปด้วย -->
+            <!-- คำเตือนฝุ่นสูงข้อความเดียว ใช้ builder ตัวเดียวกับแบนเนอร์หน้าแรก -->
             <div v-if="riskAlertText" class="notif-item notif-item-alert">
               <TriangleAlert :size="22" :stroke-width="2" aria-hidden="true" />
               <span class="notif-alert-body">
@@ -160,8 +158,7 @@ const historyItems = computed(() =>
                 <span class="notif-alert-note">{{ t(RISK_ALERT_NOTE) }}</span>
               </span>
             </div>
-            <!-- ระดับฝุ่นเปลี่ยนในรอบล่าสุด เดิมมีแค่ในประวัติกับ Web Push ส่วนนี้เลยขึ้น "ปกติ"
-                 ทั้งที่ push เพิ่งบอกว่าอากาศแย่ลง ใช้ข้อความเดียวกับประวัติและ push -->
+            <!-- ระดับฝุ่นเปลี่ยนในรอบล่าสุด ใช้ข้อความเดียวกับประวัติและ push -->
             <div
               v-if="notificationState.transition"
               class="notif-item"
@@ -198,7 +195,7 @@ const historyItems = computed(() =>
             </div>
           </template>
 
-          <!-- เดิม "ประวัติล่าสุด" ผู้ใช้อ่านแล้วนึกว่าเป็นข้อมูลปัจจุบัน แล้วเวลาไม่ตรงกับคำเตือนด้านบน (CHANGELOG 303) -->
+          <!-- ใช้คำว่า "ประวัติการแจ้งเตือน" ให้ชัดว่าไม่ใช่ข้อมูลปัจจุบัน -->
           <div class="notif-dropdown-title notif-history-title">{{ t('ประวัติการแจ้งเตือน') }}</div>
           <div v-if="notificationHistory.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <div v-else-if="historyItems.length === 0" class="notif-empty">{{ t('ยังไม่มีประวัติการแจ้งเตือน') }}</div>

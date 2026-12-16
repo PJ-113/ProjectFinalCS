@@ -70,5 +70,5 @@ data/_log_*.txt
 models/target_latency_scheduler_log.csv
 models/target_data_latency_log.csv
 models/live_weather_capture_log.csv
-# cache ซีรีส์ OpenAQ ล่าสุดที่ดึงสำเร็จ (ทางสำรองรอดการรีสตาร์ต — CHANGELOG 172)
+# cache ซีรีส์ OpenAQ ล่าสุดที่ดึงสำเร็จ (ทางสำรองรอดการรีสตาร์ต)
 runtime_cache/

@@ -123,7 +123,7 @@ def main():
 
     print("\n" + "=" * 100)
     print("ตรวจสอบ multicollinearity hypothesis: เทียบผลรวม 'ทีละตัว' ของกลุ่ม pm25_lag_rolling "
-          "กับผล 'ทั้งกลุ่ม' จาก ablation_feature_groups.py (CHANGELOG 90, +8-9% ตอนตัดทั้งกลุ่ม)")
+          "กับผล 'ทั้งกลุ่ม' จาก ablation_feature_groups.py (+8-9% ตอนตัดทั้งกลุ่ม)")
     print("=" * 100)
     for kind in ("lgb", "xgb"):
         sub = summary_df[(summary_df["model"] == kind) & (summary_df["correlated_group"] == "pm25_lag_rolling")]

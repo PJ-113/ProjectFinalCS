@@ -9,7 +9,7 @@ import { usePushStatus } from '../pushStatus'
 import ProvincePickerSheet from '../components/ProvincePickerSheet.vue'
 import { t, localeState, setLocale, provinceName } from '../i18n'
 
-// หน้าตั้งค่า (แทนหน้าโปรไฟล์เดิม) เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
+// หน้าตั้งค่า เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
 // ส่วนบัญชี (ข้อมูลส่วนตัว เปลี่ยนรหัสผ่าน ออกจากระบบ) แสดงเฉพาะตอน login แล้ว
 // หน้าย่อยอยู่ที่ /settings/profile (SettingsProfileView.vue) และ /settings/password (SettingsPasswordView.vue)
 const router = useRouter()
@@ -41,8 +41,8 @@ const THEME_OPTIONS = [
 ]
 
 // Web Push: watchedProvince ใช้เป็นจังหวัดเริ่มต้นตอนกดเปิดครั้งแรกเท่านั้น (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่ดูอยู่)
-// หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) ซึ่งเปลี่ยนได้จากแถว
-// "จังหวัดที่แจ้งเตือน" และไม่เปลี่ยนตามจังหวัดที่ดู (เดิมแสดง watchedProvince ซึ่งอาจไม่ตรงกับความจริง)
+// หลังเปิดแล้ว จังหวัดที่ได้รับแจ้งเตือนจริงคือ push.pushedProvince (ค่าในฐานข้อมูล) เปลี่ยนได้จากแถว
+// "จังหวัดที่แจ้งเตือน" และไม่เปลี่ยนตามจังหวัดที่ดู
 const watchedProvince = computed(() => authState.user?.home_province || provinceState.selected)
 const push = usePushStatus(watchedProvince)
 const pushedProvinceName = computed(
@@ -234,7 +234,7 @@ async function handleLogout() {
         </div>
       </div>
 
-      <!-- ข้อมูล: หน้าเกี่ยวกับ (CHANGELOG 305) แสดงทั้งตอน login และไม่ได้ login -->
+      <!-- ข้อมูล: หน้าเกี่ยวกับ แสดงทั้งตอน login และไม่ได้ login -->
       <div class="section">
         <div class="section-head">
           <h2 class="group-label">{{ t('ข้อมูล') }}</h2>

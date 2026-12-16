@@ -53,7 +53,7 @@ def fetch_rows():
 
 
 def summarize(sub):
-    """MAE ของ v2 เทียบ persistence บนแถวเดียวกัน + bias + coverage ของช่วงความเชื่อมั่น"""
+    """MAE ของโมเดลเทียบ persistence บนแถวเดียวกัน + bias + coverage ของช่วงความเชื่อมั่น"""
     if len(sub) == 0:
         return {"n": 0, "mae_v2": np.nan, "mae_persistence": np.nan, "improve_pct": np.nan, "bias_v2": np.nan,
                 "coverage_pct": np.nan, "width": np.nan}

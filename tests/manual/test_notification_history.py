@@ -6,16 +6,12 @@ recorded_at_utc ปี 2100 แล้วลบทิ้งทั้งก่อ�
 
 ครอบคลุม:
 - risk_horizons คำนวณสดตาม risk_group ของผู้เรียก ไม่ใช่ค่าที่ freeze ไว้ตอนบันทึก — ชั่วโมงที่
-  predicted_pm25 เกิน threshold ของกลุ่มเปราะบาง (base-10) แต่ไม่เกินของ "ทั่วไป" (base) ต้องปรากฏใน
+  predicted_pm25 เกิน threshold ของกลุ่มเปราะบาง (base + offset) แต่ไม่เกินของ "ทั่วไป" (base) ต้องปรากฏใน
   ประวัติของกลุ่มเปราะบางเท่านั้น
 - ชั่วโมงที่เงียบสนิท (ทุกอย่างต่ำกว่า threshold ทุกกลุ่ม) ต้องไม่ปรากฏในประวัติของใครเลย
 - ชั่วโมงที่เกิน threshold ของ "ทั่วไป" ด้วย ต้องปรากฏในประวัติทุกกลุ่ม
 - fallback_horizons สะท้อน model_used==MODEL_NAIVE ถูกต้อง แม้ horizon นั้นเองจะไม่ใช่ตัวที่ทำให้
   high_pollution_risk เป็นจริง (เป็นแค่ metadata แนบไปกับแถวที่ผ่านเกณฑ์รวมแล้ว)
-
-หมายเหตุ (แก้ 2026-11-22): ไฟล์นี้เคยอ้างอิง EFFECTIVE_THRESHOLD_BY_HORIZON_BY_MODEL/prophet_horizons ซึ่งเป็น
-กลไกของสถาปัตยกรรมเก่า (Khon Kaen เดี่ยว ก่อน pooled v3) ที่ถูกถอดออกไปแล้ว — ยืนยันว่ารันไม่ผ่านจริงก่อนแก้
-(AttributeError) แก้ให้ใช้ effective_threshold_for()/fallback_horizons/MODEL_NAIVE ตามสถาปัตยกรรมปัจจุบันแทน
 """
 import importlib.util
 
@@ -79,14 +75,14 @@ def test_notification_history_basic(app):
     try:
         base_h1 = app.effective_threshold_for("ทั่วไป")
 
-        # แถวนำ: ระดับเดียวกับแถว 1 (ดีมาก) ไม่มีค่าพยากรณ์ ไม่นับในการตรวจ (CHANGELOG 323)
+        # แถวนำ: ระดับเดียวกับแถว 1 (ดีมาก) ไม่มีค่าพยากรณ์ ไม่นับในการตรวจ
         # ไม่มีแถวนี้ แถว 1 จะถูกเทียบระดับกับแถวจริงล่าสุดของขอนแก่น ถ้าแถวจริงเป็นระดับอื่นก็นับเป็น
         # "ระดับเปลี่ยน" แถว 1 จึงโผล่ในกลุ่มทั่วไปด้วย ผลขึ้นกับค่าฝุ่นจริงวันนั้น (test ล้มเป็นพักๆ ตั้งแต่ 2026-11-23)
         # แถวนำเองอาจโผล่ได้ด้วยเหตุผลเดียวกัน จึงตัดออกจากผลด้วย LEAD_IN_TH
         insert_snapshot(app, f"{_TEST_MARKER}01-01T00:00:00+00:00", 14.0, [])
         LEAD_IN_TH = "2100-01-01 07:00"
 
-        # แถว 1: ชายขอบ — เกิน threshold กลุ่มเปราะบาง (base-10) แต่ไม่เกินของทั่วไป (base)
+        # แถว 1: ชายขอบ — เกิน threshold กลุ่มเปราะบาง (base + offset) แต่ไม่เกินของทั่วไป (base)
         # แถมมี horizon อื่นที่ใช้ MODEL_NAIVE (ค่าต่ำ ไม่เสี่ยง) ไว้เช็ค fallback_horizons metadata
         borderline_pm25 = base_h1 - 5.0
         insert_snapshot(

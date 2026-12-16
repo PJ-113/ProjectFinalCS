@@ -12,7 +12,7 @@ import { t, provinceName as provinceLabel } from '../i18n'
 const route = useRoute()
 
 // ?province= มาจากลิงก์ของ Web Push (push_click_url ใน app.py) กด push ของจังหวัดไหนต้องเห็นประวัติจังหวัดนั้น
-// ไม่ใช่จังหวัดหลักหรือจังหวัดที่ดูค้างไว้ ถ้าไม่มี query (เข้าหน้านี้เอง) ทำแบบเดิม
+// ไม่ใช่จังหวัดหลักหรือจังหวัดที่ดูค้างไว้ ถ้าไม่มี query (เข้าหน้านี้เอง) ใช้จังหวัดตามปกติ
 // ค่าที่ไม่ใช่รูปแบบ slug ไม่เอา (backend ก็ตอบ 400 อยู่แล้ว แต่กันค่าแปลกไว้ตั้งแต่ตรงนี้)
 const queryProvince = computed(() => {
   const p = route.query.province
@@ -35,7 +35,7 @@ const provinceName = computed(
 const items = computed(() =>
   notificationHistory.items.map((item) => ({
     ...item,
-    // "พยากรณ์เมื่อ" เฉพาะรายการที่มาจากผลพยากรณ์ ดู historyTimeLabel() (CHANGELOG 303)
+    // "พยากรณ์เมื่อ" เฉพาะรายการที่มาจากผลพยากรณ์ ดู historyTimeLabel()
     timeLabel: historyTimeLabel(item),
     summary: summarizeHistoryItem(item),
   })),

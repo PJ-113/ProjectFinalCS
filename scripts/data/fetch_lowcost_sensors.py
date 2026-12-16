@@ -1,6 +1,6 @@
 """
 ดึงค่า PM2.5 รายชั่วโมงของเซนเซอร์ราคาถูกรอบสถานีอ้างอิงของสกลนครและหนองคาย สำหรับ
-scripts/experiments/spatial_representativeness.py (CHANGELOG 343)
+scripts/experiments/spatial_representativeness.py
 
 แหล่งข้อมูล
 - DustBoy (CMU CCDC): GET https://open-api.cmuccdc.org/api/dustboy/database/{yyyymm} (Bearer DUSTBOY_KEY)
@@ -8,7 +8,7 @@ scripts/experiments/spatial_representativeness.py (CHANGELOG 343)
   (gitignored) มีไฟล์แล้วไม่โหลดซ้ำ ส่วน endpoint ย้อนหลังรายจุด (data30day/...) key นี้ได้ 403
   log_datetime เป็นเวลาไทย -> ลบ 7 ชม. ให้เป็น UTC (ยืนยันจาก cross-correlation ฤดูฝุ่น 2026)
 - AirGradient + สถานีอ้างอิง: OpenAQ v3 /sensors/{id}/hours (period.datetimeFrom = UTC ไม่ต้องเลื่อน)
-  ค่าของสถานีอ้างอิง (Air4Thai) บน OpenAQ เป็นค่าเฉลี่ยย้อนหลัง 24 ชม. (CHANGELOG 189) ส่วนเซนเซอร์ราคาถูก
+  ค่าของสถานีอ้างอิง (Air4Thai) บน OpenAQ เป็นค่าเฉลี่ยย้อนหลัง 24 ชม. ส่วนเซนเซอร์ราคาถูก
   เป็นค่ารายชั่วโมงจริง ไฟล์นี้เก็บค่าตามที่ได้มา การแปลงเป็นค่าเฉลี่ย 24 ชม. อยู่ในสคริปต์ทดลอง
 
 ผลลัพธ์: data/lowcost_sensors_sakon_nongkhai_{timestamp}.csv (long format)

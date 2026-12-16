@@ -16,7 +16,7 @@ import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
 const SHOW_EXTRA_CARDS = true;
 const SAMPLE_EXTRA_CARDS_DATA = false;
 // SHOW_UPDATED_LABEL = true แสดงป้าย "อัปเดต ... น." บนการ์ด PM2.5 ตอนนี้
-// เคยปิดไว้ก่อนนำเสนอ (2026-10-20) แล้วเปิดกลับตามที่ผู้ใช้ขอ (2026-11-05) ให้เห็นว่า "ตอนนี้" หมายถึงเวลาไหน
+// ให้เห็นว่า "ตอนนี้" หมายถึงเวลาไหน
 // เพราะบางครั้ง Air4Thai ก็รายงานช้า
 const SHOW_UPDATED_LABEL = true;
 // SHOW_CHART_LEGEND = false ซ่อน legend (จุด PM2.5/เส้น 37.5) และคำอธิบายใต้กราฟรายชั่วโมง
@@ -177,7 +177,7 @@ function drawWeatherChart(pts) {
     svg.appendChild(pastBand);
 
     // ป้าย "ข้อมูลย้อนหลัง" มี 2 ที่ ที่หนึ่งชิดขอบซ้ายสุด (เห็นตอนเลื่อนไปสุดทางซ้าย) อีกที่ชิดเส้น "ตอนนี้"
-    // (ซึ่งเป็นตำแหน่งที่กราฟเลื่อนไปแสดงตอนเริ่ม) เดิมมีแค่ที่ขอบซ้าย ถ้าช่วงย้อนหลังยาวจะมองไม่เห็นป้ายเลย
+    // (ตำแหน่งที่กราฟเลื่อนไปแสดงตอนเริ่ม) ถ้ามีแค่ที่ขอบซ้าย ช่วงย้อนหลังยาวจะมองไม่เห็นป้ายเลย
     const pastLabel = document.createElementNS(ns, "text");
     pastLabel.setAttribute("x", padding.left + 6);
     pastLabel.setAttribute("y", padding.top + 12);
@@ -305,7 +305,7 @@ function drawWeatherChart(pts) {
   drawPath("pm25", yPm, "var(--w-pm25)", "pm25-area-gradient");
 }
 
-// เลื่อนแถวการ์ดและกราฟให้ "ตอนนี้" ชิดซ้าย (แบบเดิมก่อนมีข้อมูลย้อนหลัง อยากดูย้อนหลังก็เลื่อนเอง)
+// เลื่อนแถวการ์ดและกราฟให้ "ตอนนี้" ชิดซ้าย อยากดูย้อนหลังก็เลื่อนเอง
 function scrollToNow() {
   const el = weatherScrollEl.value;
   const nowIdx = hourlyTimeline.value.findIndex((p) => p.is_now);

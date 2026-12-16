@@ -215,7 +215,7 @@ def main():
         mae_p50=("mae_p50", "mean"), coverage_after=("coverage_after", "mean"), n_test=("n_test", "mean"),
     ).round(3)
     print(agg.to_string())
-    print("\nbaseline zero-shot เดิม (CHANGELOG 149, LGB/XGB):")
+    print("\nbaseline zero-shot เดิม (LGB/XGB):")
     print("  มหาสารคาม: MAE 2.65/2.63, coverage 87.4%/87.8%")
     print("  ร้อยเอ็ด:   MAE 3.23/3.21, coverage 83.4%/82.4%")
     print("  นครพนม:    MAE 4.68/4.71, coverage 80.2%/78.0%")

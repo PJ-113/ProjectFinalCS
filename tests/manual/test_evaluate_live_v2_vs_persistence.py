@@ -1,5 +1,5 @@
 """
-ทดสอบตรรกะของ evaluate_live_v2_vs_persistence.evaluate() ด้วยข้อมูลสังเคราะห์ (ไม่ต่อ DB)
+ทดสอบตรรกะของ evaluate() ใน scripts/evaluation/live_vs_persistence.py ด้วยข้อมูลสังเคราะห์ (ไม่ต่อ DB)
 ที่คำนวณค่า MAE/coverage/verdict ที่คาดหวังไว้ด้วยมือ
 """
 import importlib.util

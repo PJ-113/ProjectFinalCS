@@ -1,8 +1,6 @@
 """
-ทดสอบส่วนที่แก้ของ "สรุปวันนี้" (daily NLG) รอบนี้: classify_daily_trend(), การใช้ _factor_narrative_th ใน
-_format_shap_factor_lines(), _mentions_contradicting_trend(), และ _mentions_generic_caution_below() ที่ขยายให้
-ครอบคลุมทุก risk_group — ไม่แก้/ไม่รัน tests/manual/test_daily_nlg.py เดิม (stale signature, pre-existing failure ตาม
-CLAUDE.md ไม่อยู่ใน scope ของงานนี้)
+ทดสอบโครงสร้างของ "สรุปวันนี้" (daily NLG): classify_daily_trend(), การใช้ _factor_narrative_th ใน
+_format_shap_factor_lines(), _mentions_contradicting_trend() และ _mentions_generic_caution_below() ทุก risk_group
 
 Manual assert + print ตาม convention เดียวกับ tests/manual/test_nlg_safety_check.py
 """

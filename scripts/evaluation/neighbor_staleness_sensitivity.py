@@ -1,6 +1,6 @@
 """
 วัดว่าเพื่อนบ้าน "ไม่สด" ไกลแค่ไหนยัง MAE ดีกว่า naive persistence (บนโมเดล v3 + ข้อมูลสะอาด)
-เพื่อหาค่า NEIGHBOR_STALE_MAX_HOURS สำหรับ tier ใหม่ใน compute_neighbor_features()
+เพื่อหาค่า NEIGHBOR_STALE_MAX_HOURS สำหรับ compute_neighbor_features() ใน app.py
 
 เกณฑ์ตัดสิน (ตั้งก่อนรัน): ค่าความไม่สด (ชม.) มากที่สุดที่ยัง MAE ดีกว่า naive_persistence อย่างน้อย 10%
 ทั้ง LGB และ XGB = NEIGHBOR_STALE_MAX_HOURS ที่แนะนำ

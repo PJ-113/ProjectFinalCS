@@ -1,5 +1,5 @@
 """
-เก็บค่าอากาศ "ปัจจุบัน" จาก Open-Meteo Forecast API แบบเดียวกับที่ app.py ดึงไปเป็น feature (CHANGELOG 323)
+เก็บค่าอากาศ "ปัจจุบัน" จาก Open-Meteo Forecast API แบบเดียวกับที่ app.py ดึงไปเป็น feature
 
 ใช้วัดความต่างระหว่างข้อมูลอากาศตอนใช้งานจริงกับข้อมูลที่ใช้ฝึกสอน (Archive API) แบบไปข้างหน้า
 เพราะเทียบย้อนหลังไม่ได้: Open-Meteo ไม่เก็บค่า current ที่เคยเสิร์ฟไว้ให้ดึงทีหลัง
@@ -29,7 +29,7 @@ FIELDS = ["fetched_utc", "current_time_utc", "province_en"] + CURRENT_VARS.split
 
 
 def capture_once(provinces):
-    # ฝนใช้ยอดรายชั่วโมงของชั่วโมงที่เพิ่งจบ เหมือน app.py:_with_hourly_precipitation() (CHANGELOG 324)
+    # ฝนใช้ยอดรายชั่วโมงของชั่วโมงที่เพิ่งจบ เหมือน app.py:_with_hourly_precipitation()
     params = {"latitude": ",".join(str(p["lat"]) for p in provinces),
               "longitude": ",".join(str(p["lon"]) for p in provinces),
               "current": CURRENT_VARS, "timezone": "UTC",

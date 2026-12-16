@@ -7,7 +7,7 @@ stub ที่แค่บันทึกว่าถูกเรียกด้
 ที่ไม่ชนกับ 20 จังหวัดจริง) แล้วลบทิ้งทั้งก่อน/หลังใน finally — ตาม convention เดียวกับ
 tests/manual/test_notification_history.py
 
-ครอบคลุม:
+ครอบคลุม
 - เงื่อนไข "threshold" (เกินเพดาน) ยิง push ครั้งแรกที่เข้าเกณฑ์ แล้วไม่ยิงซ้ำอีกตราบใดที่ยังเกินอยู่ต่อเนื่อง
   (dedup sentinel "active" ไม่ใช่ค่า pm25 ดิบที่แกว่งได้)
 - เงื่อนไข "transition" ยิง 1 ครั้งตอนเปลี่ยนระดับจริง แล้วเคลียร์ตัวเองในรอบถัดไป (ไม่ค้าง)
@@ -36,7 +36,7 @@ def load_app():
 
 class FakeSendPush:
     """stub แทน app.send_push — บันทึกทุกครั้งที่ถูกเรียก ไม่แตะเครือข่ายจริง ค่าเริ่มต้นจำลองส่งสำเร็จ
-    ตั้ง ok=False / status_code=... เพื่อจำลองส่งล้มเหลว (เติม info แบบเดียวกับ send_push ตัวจริง, CHANGELOG 282)"""
+    ตั้ง ok=False / status_code=... เพื่อจำลองส่งล้มเหลว (เติม info แบบเดียวกับ send_push ตัวจริง)"""
     def __init__(self, ok=True, status_code=None, error_type=None):
         self.calls = []
         self.ok = ok
@@ -207,7 +207,7 @@ def test_silence_with_now_utc_override(app):
         app.dispatch_push_for_province(_TEST_PROVINCE, now_utc=fresh_now)
         all_ok &= check("เพิ่งมีข้อมูล 1 ชม.ก่อน: ไม่ push silence", len(fake_send.calls) == 0)
 
-        # CHANGELOG 277: สถานีเงียบเตือนแค่ในแอป ไม่ส่ง Web Push แล้ว
+        # สถานีเงียบเตือนแค่ในแอป ไม่ส่ง Web Push แล้ว
         stale_now = pd.Timestamp(f"{_TEST_MARKER}05-01T09:00:00+00:00")  # ห่าง 9 ชม. > TARGET_STALE_HOURS
         app.dispatch_push_for_province(_TEST_PROVINCE, now_utc=stale_now)
         all_ok &= check("ห่าง 9 ชม. (เกิน TARGET_STALE_HOURS): ไม่ push silence (เตือนแค่ในแอป)",
@@ -265,7 +265,7 @@ def _future_rows(app, risky_horizons, risky_pm25):
 
 
 def test_imminent_not_duplicated_with_threshold(app):
-    """CHANGELOG 281: รอบแรกที่เจอช่วงเสี่ยงซึ่งอยู่ภายใน 2 ชม. พอดี — ส่งแค่ threshold (ข้อความบอกเวลาเริ่มอยู่แล้ว)
+    """รอบแรกที่เจอช่วงเสี่ยงซึ่งอยู่ภายใน 2 ชม. พอดี — ส่งแค่ threshold (ข้อความบอกเวลาเริ่มอยู่แล้ว)
     ไม่ส่ง imminent ซ้ำในรอบเดียวกัน และชั่วโมงถัดไปก็ไม่ส่ง imminent ตามมา"""
     all_ok = True
     clear_test_rows(app)
@@ -328,7 +328,7 @@ def _subscription_user_id(app, endpoint):
 
 
 def test_link_user_follows_login_state(app):
-    """CHANGELOG 281: /api/push/link-user ผูก subscription กับผู้ใช้ที่ล็อกอินอยู่ตอนนี้ และกลับเป็น guest หลัง logout"""
+    """/api/push/link-user ผูก subscription กับผู้ใช้ที่ล็อกอินอยู่ตอนนี้ และกลับเป็น guest หลัง logout"""
     all_ok = True
     clear_test_rows(app)
     try:
@@ -358,7 +358,7 @@ def test_link_user_follows_login_state(app):
     return all_ok
 
 
-# ----- push_log (CHANGELOG 282) -----
+# ----- push_log -----
 
 _ORIGINAL = {}  # send_push/webpush/_insert_push_log ตัวจริง — main() เก็บไว้ก่อนเทสใดๆ ทับ
 
@@ -398,7 +398,7 @@ def test_push_log_success_and_dedup(app):
         endpoint = "https://test.invalid/log-ok-sub"
         insert_subscription(app, endpoint, user_id=user_id)
         sub_id = _subscription_id(app, endpoint)
-        # 27.5 + 5 = 32.5 -> 32.7 อยู่ในระดับเดียวกัน (ถ้าใช้ +10 = 37.5 -> 37.7 จะข้ามเส้นระดับ ได้ transition จริงด้วย)
+        # 25.0 + 5 = 30.0 -> 30.2 อยู่ในระดับเดียวกัน (ถ้าใช้ +12.5 = 37.5 -> 37.7 จะข้ามเส้นระดับ ได้ transition จริงด้วย)
         risky = app.effective_threshold_for("มีโรคประจำตัว") + 5.0
         recorded = f"{_TEST_MARKER}09-01T00:00:00+00:00"
 
@@ -458,7 +458,7 @@ def test_push_log_failure_then_retry(app):
 
 
 def test_push_log_skips_suppressed_imminent(app):
-    """imminent ที่ถูกกดไว้เพราะซ้ำกับ threshold (CHANGELOG 281) ไม่ได้ส่งจริง -> ไม่มีแถว imminent ใน push_log"""
+    """imminent ที่ถูกกดไว้เพราะซ้ำกับ threshold ไม่ได้ส่งจริง -> ไม่มีแถว imminent ใน push_log"""
     all_ok = True
     clear_test_rows(app)
     app.send_push = FakeSendPush()
@@ -592,7 +592,7 @@ def test_push_log_from_test_route(app):
 
 
 def test_latest_level_transition_helper(app):
-    """CHANGELOG 283: latest_level_transition() (ให้ /api/forecast ส่ง transition) ตรงกับ logic ของ status/push
+    """latest_level_transition() (ให้ /api/forecast ส่ง transition) ตรงกับ logic ของ status/push
     และคืน None เมื่อ DB พัง แทนที่จะทำให้ /api/forecast ล้ม"""
     all_ok = True
     clear_test_rows(app)
@@ -604,7 +604,7 @@ def test_latest_level_transition_helper(app):
         all_ok &= check("ดีมาก -> ดี: ได้ transition ทิศ worse",
                         tr is not None and (tr["from_level"], tr["to_level"], tr["direction"]) == ("ดีมาก", "ดี", "worse"))
 
-        # CHANGELOG 284: กระดิ่งแสดงเฉพาะข้อมูลอายุไม่เกิน TRANSITION_DISPLAY_MAX_AGE_H (3 ชม.)
+        # กระดิ่งแสดงเฉพาะข้อมูลอายุไม่เกิน TRANSITION_DISPLAY_MAX_AGE_H (3 ชม.)
         reading = pd.Timestamp(f"{_TEST_MARKER}12-04T01:00:00+00:00")
         all_ok &= check("ค่าคงที่ = 3 ชม.", app.TRANSITION_DISPLAY_MAX_AGE_H == 3)
         all_ok &= check("อายุ 2 ชม.: ยังแสดง",
@@ -638,7 +638,7 @@ def test_latest_level_transition_helper(app):
 
 
 def test_push_click_url_has_province(app):
-    """CHANGELOG 286: กด push แล้วต้องเปิดหน้าการแจ้งเตือนของจังหวัดของ push (ไม่ใช่ /notifications เฉยๆ)"""
+    """กด push แล้วต้องเปิดหน้าการแจ้งเตือนของจังหวัดของ push (ไม่ใช่ /notifications เฉยๆ)"""
     import json as _json
     all_ok = True
     all_ok &= check("push_click_url('udonthani') = /notifications?province=udonthani",

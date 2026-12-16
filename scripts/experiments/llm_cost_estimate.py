@@ -1,5 +1,5 @@
 """
-ประเมินต้นทุนสรุปวันนี้ (daily NLG): Gemini API เทียบกับ Local LLM (ส่วนหนึ่งของ CHANGELOG 338)
+ประเมินต้นทุนสรุปวันนี้ (daily NLG): Gemini API เทียบกับ Local LLM
 
 ตัวเลขที่ใช้ (วัดหรือค้นมาเมื่อ 10 ธ.ค. 2026):
 - token ต่อครั้ง: วัดด้วย Gemini count_tokens บน prompt จริง 20 ชุด (system + user) และข้อความตอบ 20 ข้อความ
