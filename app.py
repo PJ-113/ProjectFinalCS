@@ -21,7 +21,6 @@ from psycopg2.extras import execute_values
 import urllib3
 from apscheduler.schedulers.background import BackgroundScheduler
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
-from flask_cors import CORS
 from werkzeug.security import check_password_hash, generate_password_hash
 from google import genai
 from google.genai import errors as genai_errors
@@ -112,13 +111,14 @@ def get_db_connection():
 
 # ===== Flask app + model loading =====
 
+# ไม่เปิด CORS: หน้าเว็บเสิร์ฟจาก origin เดียวกับ API และ dev server ของ Vite proxy /api มาที่นี่อยู่แล้ว
 app = Flask(__name__)
-CORS(app)
 
 app.config["SECRET_KEY"] = SECRET_KEY
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = False
+# Secure เฉพาะตอนรันผ่าน HTTPS (HTTPS=1) ถ้าตั้งตอนรัน http ธรรมดา เบราว์เซอร์จะไม่ส่ง cookie กลับมา login ไม่ติด
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("HTTPS") == "1"
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=7)
 
 # ทะเบียน 20 จังหวัด (เทรน 17 + zero-shot 3) สร้างจาก scripts/data/build_province_registry.py
@@ -555,6 +555,27 @@ def init_db():
             pm25 DOUBLE PRECISION NOT NULL,
             fetched_at_utc TIMESTAMPTZ NOT NULL DEFAULT now(),
             PRIMARY KEY (province, hour_utc)
+        )
+    """)
+    # ค่าพยากรณ์ของทั้ง LGB และ XGB บน feature row เดียวกัน (shadow) ไว้เทียบสองโมเดลบนคู่ข้อมูลเดียวกัน
+    # prediction_log มีแค่โมเดลที่ถูกเลือก ตารางนี้ select_model() ไม่อ่าน จึงไม่กระทบการเลือกโมเดล
+    # ค่าจริงไม่เก็บที่นี่ ตอนวิเคราะห์ join prediction_log.actual_pm25 ด้วย (province, predicted_at_utc, horizon)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS prediction_shadow_log (
+            id SERIAL PRIMARY KEY,
+            predicted_at_utc TEXT NOT NULL,
+            target_time_utc TEXT NOT NULL,
+            horizon INTEGER NOT NULL,
+            province TEXT NOT NULL,
+            model_used TEXT NOT NULL,
+            lgb_p50 DOUBLE PRECISION NOT NULL,
+            lgb_lo DOUBLE PRECISION NOT NULL,
+            lgb_hi DOUBLE PRECISION NOT NULL,
+            xgb_p50 DOUBLE PRECISION NOT NULL,
+            xgb_lo DOUBLE PRECISION NOT NULL,
+            xgb_hi DOUBLE PRECISION NOT NULL,
+            logged_at_utc TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (predicted_at_utc, horizon, province)
         )
     """)
     conn.commit()
@@ -1741,6 +1762,7 @@ def build_feature_row(df_recent, current_weather, province_meta, neighbor=None, 
 
 
 def log_predictions(predicted_at, rows, province):
+    """คืน True ถ้าเพิ่มแถวใหม่ได้ (False = รอบนี้ของ predicted_at นี้มีอยู่แล้ว)"""
     conn = get_db_connection()
     cur = conn.cursor()
     cur.executemany(
@@ -1750,6 +1772,42 @@ def log_predictions(predicted_at, rows, province):
            ON CONFLICT (predicted_at_utc, horizon, province) DO NOTHING""",
         [(predicted_at.isoformat(), row["target_time_utc"].isoformat(), row["horizon"], row["pm25"],
           row["model_used"], province, row["pm25_lo"], row["pm25_hi"]) for row in rows],
+    )
+    inserted = cur.rowcount > 0
+    conn.commit()
+    cur.close()
+    conn.close()
+    return inserted
+
+
+# False = ไม่บันทึก prediction_shadow_log
+LOG_SHADOW_PREDICTIONS = True
+
+
+def log_shadow_predictions(predicted_at, X_now, latest_pm25, log_rows, province):
+    """predict ทั้ง LGB และ XGB ทุก horizon บน X_now เดียวกับรอบนี้ แล้วบันทึกลง prediction_shadow_log
+    ช่วง lo/hi บวก q_hat แล้ว ปัดเหมือน prediction_log เรียกเฉพาะรอบที่ log_predictions เพิ่มแถวใหม่ได้"""
+    values = []
+    for row in log_rows:
+        h = row["horizon"]
+        out = []
+        for name, models in ((MODEL_LGB, MODELS), (MODEL_XGB, XGB_MODELS)):
+            q = models[h]
+            q_hat = CONFORMAL_QHAT[name][h]
+            out += [round(float(q[0.5].predict(X_now)[0]) + latest_pm25, 1),
+                    round(max(0.0, float(q[0.05].predict(X_now)[0]) + latest_pm25 - q_hat), 1),
+                    round(max(0.0, float(q[0.95].predict(X_now)[0]) + latest_pm25 + q_hat), 1)]
+        values.append((predicted_at.isoformat(), row["target_time_utc"].isoformat(), h, province,
+                       row["model_used"], *out))
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.executemany(
+        """INSERT INTO prediction_shadow_log
+           (predicted_at_utc, target_time_utc, horizon, province, model_used,
+            lgb_p50, lgb_lo, lgb_hi, xgb_p50, xgb_lo, xgb_hi)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+           ON CONFLICT (predicted_at_utc, horizon, province) DO NOTHING""",
+        values,
     )
     conn.commit()
     cur.close()
@@ -3131,7 +3189,13 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
 
     loggable = not target_stale and not imputed and not input_degraded
     if loggable:
-        log_predictions(latest_time, log_rows, province)
+        inserted = log_predictions(latest_time, log_rows, province)
+        # ข้ามรอบ naive_fallback (ไม่มีโมเดลให้เทียบ) และรอบที่บันทึกไปแล้ว (เปิดหน้าเว็บซ้ำในชั่วโมงเดียวกัน)
+        if LOG_SHADOW_PREDICTIONS and inserted and not fallback_triggered_horizons:
+            try:
+                log_shadow_predictions(latest_time, X_now, latest_pm25, log_rows, province)
+            except Exception as e:
+                print(f"[shadow] บันทึกไม่สำเร็จ ({province}): {type(e).__name__}: {e}")
         log_notification_snapshot(
             latest_time.isoformat(), float(latest_pm25), province, trend_direction, trend_period
         )
@@ -3325,6 +3389,15 @@ def scheduled_forecast_job():
 
 # ===== Flask routes =====
 
+SERVER_ERROR_MESSAGE = "เกิดข้อผิดพลาดในระบบ กรุณาลองใหม่อีกครั้ง"
+
+
+def _server_error(e):
+    """ตอบ 500 ด้วยข้อความทั่วไป ส่วนรายละเอียดของ exception (อาจมี SQL หรือข้อมูลภายใน) พิมพ์ลง log ฝั่ง server เท่านั้น"""
+    print(f"[error] {request.method} {request.path}: {type(e).__name__}: {e}")
+    return jsonify({"error": SERVER_ERROR_MESSAGE}), 500
+
+
 @app.route("/index.html")
 def index_html_redirect():
     return redirect("/")
@@ -3398,7 +3471,40 @@ def api_auth_register():
         session["user_id"] = user_id
         return jsonify(get_user_by_id(user_id)), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
+
+
+# จำกัดการเดารหัสผ่าน: ผิดเกิน LOGIN_MAX_FAILURES ครั้งใน LOGIN_FAILURE_WINDOW_S ต่อ IP หรือต่ออีเมล -> 429
+# เก็บในหน่วยความจำ (รีสตาร์ตแอปแล้วนับใหม่) login สำเร็จล้างตัวนับของอีเมลนั้น
+LOGIN_MAX_FAILURES = 10
+LOGIN_FAILURE_WINDOW_S = 15 * 60
+_LOGIN_FAILURES = {}  # key ("ip", ค่า) หรือ ("email", ค่า) -> [เวลา monotonic ที่ผิด]
+_LOGIN_FAILURES_LOCK = threading.Lock()
+
+
+def _login_keys(email):
+    return [("ip", request.remote_addr or "unknown"), ("email", email)]
+
+
+def _login_blocked(keys):
+    cutoff = time.monotonic() - LOGIN_FAILURE_WINDOW_S
+    with _LOGIN_FAILURES_LOCK:
+        for k in keys:
+            recent = [t for t in _LOGIN_FAILURES.get(k, []) if t >= cutoff]
+            if recent:
+                _LOGIN_FAILURES[k] = recent
+            else:
+                _LOGIN_FAILURES.pop(k, None)
+            if len(recent) >= LOGIN_MAX_FAILURES:
+                return True
+    return False
+
+
+def _record_login_failure(keys):
+    now = time.monotonic()
+    with _LOGIN_FAILURES_LOCK:
+        for k in keys:
+            _LOGIN_FAILURES.setdefault(k, []).append(now)
 
 
 @app.route("/api/auth/login", methods=["POST"])
@@ -3407,17 +3513,23 @@ def api_auth_login():
         data = request.get_json(silent=True) or {}
         email = str(data.get("email", "")).strip().lower()
         password = str(data.get("password", ""))
+        keys = _login_keys(email)
+        if _login_blocked(keys):
+            return jsonify({"error": "ลองเข้าสู่ระบบผิดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่"}), 429
 
         user = get_user_by_email_with_hash(email)
         if user is None or not check_password_hash(user["password_hash"], password):
+            _record_login_failure(keys)
             return jsonify({"error": "อีเมลหรือรหัสผ่านไม่ถูกต้อง"}), 401
 
+        with _LOGIN_FAILURES_LOCK:
+            _LOGIN_FAILURES.pop(("email", email), None)
         session.clear()
         session.permanent = True
         session["user_id"] = user["id"]
         return jsonify(get_user_by_id(user["id"])), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/auth/logout", methods=["POST"])
@@ -3475,7 +3587,7 @@ def api_auth_update_profile():
             move_push_subscriptions_with_home(session["user_id"], old_home, home_province)
         return jsonify(get_user_by_id(session["user_id"])), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/auth/change-password", methods=["POST"])
@@ -3495,7 +3607,7 @@ def api_auth_change_password():
         update_user_password(user["id"], generate_password_hash(new_password))
         return jsonify({"ok": True}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 def resolve_risk_group_from_session():
@@ -3511,14 +3623,30 @@ def resolve_risk_group_from_session():
     return risk_group
 
 
+class InvalidRequestError(ValueError):
+    """parameter ของ request ไม่ถูกต้อง route ตอบ 400 พร้อมข้อความนี้
+    แยกจาก ValueError ทั่วไป เพราะ ValueError ที่เกิดข้างใน (pandas, ข้อมูลอากาศไม่ครบ ฯลฯ) ต้องเป็น 500/503 ไม่ใช่ 400"""
+
+
+def int_arg(name, default=None):
+    """อ่าน query param เป็นจำนวนเต็ม ค่าไม่ใช่ตัวเลขโยน InvalidRequestError"""
+    raw_value = request.args.get(name)
+    if raw_value is None:
+        return default
+    try:
+        return int(raw_value)
+    except ValueError:
+        raise InvalidRequestError(f"{name} ต้องเป็นจำนวนเต็ม: {raw_value}") from None
+
+
 def resolve_province_from_request():
     """อ่านจังหวัดจาก query param province ถ้าไม่ส่งมาใช้ khonkaen
 
-    ถ้าส่งมาแต่ไม่มีในทะเบียนจะโยน ValueError (route ตอบ 400) ไม่แอบใช้ค่า default แทน
+    ถ้าส่งมาแต่ไม่มีในทะเบียนจะโยน InvalidRequestError (route ตอบ 400) ไม่แอบใช้ค่า default แทน
     เพราะจะทำให้ไม่เห็นบั๊กพิมพ์ชื่อผิดฝั่งหน้าเว็บ"""
     province = request.args.get("province", DEFAULT_PROVINCE)
     if province not in PROVINCES_BY_SLUG:
-        raise ValueError(f"ไม่รู้จักจังหวัด: {province}")
+        raise InvalidRequestError(f"ไม่รู้จักจังหวัด: {province}")
     return province
 
 
@@ -3668,7 +3796,7 @@ def build_history_days(rows, today, days):
 def api_pm25_history():
     try:
         province = resolve_province_from_request()
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     days_raw = request.args.get("days", str(HISTORY_MAX_DAYS))
     try:
@@ -3690,7 +3818,7 @@ def api_pm25_history():
             stale = not refresh_pm25_history(province)
             rows = load_pm25_history_rows(province, days)
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
     if not rows and stale:
         return jsonify({"error": "ยังดึงข้อมูลย้อนหลังจาก OpenAQ ไม่ได้", "data_unavailable": True}), 503
 
@@ -3778,7 +3906,7 @@ def api_pm25_history_ranking():
     try:
         rows_by_province = load_all_history_rows(max(HISTORY_RANKING_RANGES))
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
     refresh_all_history_in_background()
     ranking = build_history_ranking(rows_by_province, get_thai_now().date())
     return jsonify({
@@ -3997,7 +4125,7 @@ def get_isan_news():
 def api_news():
     try:
         province = resolve_province_from_request()
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     items, fetched_at, stale = get_isan_news()
     if fetched_at is None:
@@ -4098,7 +4226,7 @@ def api_provinces_overview():
 
         return jsonify(results)
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/forecast", methods=["GET"])
@@ -4108,12 +4236,12 @@ def api_forecast():
         result = get_forecast(province, resolve_risk_group_from_session())
         log_target_latency(province, result["data_quality"])
         return jsonify(result)
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except DataUnavailableError as e:
         return jsonify({"error": str(e), "data_unavailable": True}), 503
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 SHAP_API_TOP_N = 5  # 5 อันพอให้เห็นทั้งปัจจัยที่ดันขึ้นและกดลง (การ์ดหน้าเว็บแบ่ง 2 ฝั่ง)
@@ -4148,12 +4276,12 @@ def api_forecast_shap():
                 "shap_value": round(float(val), 3), "direction": direction,
             })
         return jsonify({"model_used": model_used, "horizon": horizon, "factors": factors})
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except DataUnavailableError as e:
         return jsonify({"error": str(e), "data_unavailable": True}), 503
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/current_pm25", methods=["GET"])
@@ -4180,10 +4308,10 @@ def api_current_pm25():
             "datetime_th": latest_time_th.strftime("%Y-%m-%d %H:%M"),
             "status": pm25_status(latest["pm25"]),
         })
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 
@@ -4718,7 +4846,7 @@ def api_push_subscribe():
         conn.close()
         return jsonify({"ok": True}), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/push/status", methods=["POST"])
@@ -4742,7 +4870,7 @@ def api_push_status():
             return jsonify({"subscribed": False, "province": None}), 200
         return jsonify({"subscribed": True, "province": row[0]}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 def move_push_subscriptions_with_home(user_id, old_home, new_home):
@@ -4797,7 +4925,7 @@ def api_push_link_user():
         conn.close()
         return jsonify({"ok": True, "updated": updated}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/push/unsubscribe", methods=["POST"])
@@ -4814,7 +4942,7 @@ def api_push_unsubscribe():
             conn.close()
         return jsonify({"ok": True}), 200  # ตอบ ok เสมอ ถึงไม่มีแถวให้ลบก็ตาม
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/push/test", methods=["POST"])
@@ -4842,7 +4970,7 @@ def api_push_test():
                  status_code=send_info.get("status_code"), error_type=send_info.get("error_type"))
         return jsonify({"ok": ok})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/notifications", methods=["GET"])
@@ -4906,10 +5034,10 @@ def api_notifications():
         cur.close()
         conn.close()
         return jsonify(results)
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/notifications/status", methods=["GET"])
@@ -4986,10 +5114,10 @@ def api_notifications_status():
             "recorded_at_th": recorded_at_th.strftime("%Y-%m-%d %H:%M"),
             "risk_group": risk_group,
         })
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 # หน้าเปรียบเทียบ: scope=current นับเฉพาะรุ่นที่ deploy อยู่ (v3 + naive_fallback ตั้งแต่ v3 เริ่มลง log)
@@ -5008,7 +5136,7 @@ def _comparison_scope_filter(scope, alias=""):
         a = alias
         return (f" AND {a}model_used IN (%s, %s, %s) AND {a}predicted_at_utc >= %s AND {a}source <> 'backfill'",
                 (MODEL_LGB, MODEL_XGB, MODEL_NAIVE, COMPARISON_CURRENT_SINCE_UTC))
-    raise ValueError("scope ต้องเป็น all/current")
+    raise InvalidRequestError("scope ต้องเป็น all/current")
 
 
 def persistence_comparison(rows):
@@ -5036,12 +5164,53 @@ def persistence_comparison(rows):
     return {"overall": summarize(all_pairs), "by_horizon": {h: summarize(v) for h, v in by_h.items()}}
 
 
+# การ์ดเทียบ LGB กับ XGB บนชั่วโมงเดียวกัน (หน้า Compare) ต้องมีข้อมูลอย่างน้อยกี่วันที่ต่างกันถึงจะแสดงตัวเลข
+# นับเป็นวัน ไม่นับเป็นคู่ เพราะ 1 รอบของ 1 จังหวัดให้ 24 คู่ที่สัมพันธ์กันสูงอยู่แล้ว
+PAIRED_MIN_DAYS = 7
+
+
+def paired_model_summary(rows, province):
+    """สรุป MAE/coverage ของ LGB, XGB และค่าที่ routing ใช้จริง บนแถวชุดเดียวกันจาก prediction_shadow_log
+
+    rows: (province, predicted_at_utc, lgb_p50, lgb_lo, lgb_hi, xgb_p50, xgb_lo, xgb_hi,
+           routed_p50, routed_lo, routed_hi, actual) เฉพาะแถวที่มีค่าจริงแล้ว
+    คืน {"all": {...}, "province": {...}} ตัวเลข MAE/coverage ใส่เฉพาะเมื่อมีข้อมูลครบ PAIRED_MIN_DAYS วัน
+    """
+    day_of = {}
+
+    def thai_day(ts):
+        if ts not in day_of:
+            day_of[ts] = pd.Timestamp(ts).tz_convert("Asia/Bangkok").date()
+        return day_of[ts]
+
+    def summarize(sub):
+        n_days = len({thai_day(r[1]) for r in sub})
+        out = {"n_pairs": len(sub), "n_rounds": len({(r[0], r[1]) for r in sub}), "n_days": n_days,
+               "enough": n_days >= PAIRED_MIN_DAYS, "models": None,
+               "lgb_minus_xgb_mae": None, "lgb_minus_xgb_pct": None}
+        if not out["enough"]:
+            return out
+        mae, models = {}, {}
+        for name, i in (("lgb", 2), ("xgb", 5), ("routed", 8)):
+            mae[name] = sum(abs(r[11] - r[i]) for r in sub) / len(sub)
+            flags = [r[i + 1] <= r[11] <= r[i + 2] for r in sub if r[i + 1] is not None and r[i + 2] is not None]
+            models[name] = {"mae": round(mae[name], 2),
+                            "coverage_pct": round(100 * sum(flags) / len(flags), 1) if flags else None}
+        diff = mae["lgb"] - mae["xgb"]
+        out["models"] = models
+        out["lgb_minus_xgb_mae"] = round(diff, 2)
+        out["lgb_minus_xgb_pct"] = round(100 * diff / mae["xgb"], 1) if mae["xgb"] else None
+        return out
+
+    return {"all": summarize(rows), "province": summarize([r for r in rows if r[0] == province])}
+
+
 @app.route("/api/comparison", methods=["GET"])
 def api_comparison():
     try:
         province = resolve_province_from_request()
 
-        horizon = int(request.args.get("horizon", 1))
+        horizon = int_arg("horizon", 1)
         if not 1 <= horizon <= 24:
             return jsonify({"error": "horizon ต้องอยู่ระหว่าง 1-24"}), 400
 
@@ -5054,7 +5223,7 @@ def api_comparison():
         scope_sql, scope_params = _comparison_scope_filter(request.args.get("scope", "all"))
         days_sql, days_params = "", ()
         if request.args.get("days"):
-            days = int(request.args["days"])
+            days = int_arg("days")
             if not 1 <= days <= COMPARISON_MAX_DAYS:
                 return jsonify({"error": f"days ต้องอยู่ระหว่าง 1-{COMPARISON_MAX_DAYS}"}), 400
             # target_time_utc เก็บเป็นข้อความ ISO รูปแบบเดียวกันทุกแถว เทียบแบบข้อความได้
@@ -5135,10 +5304,10 @@ def api_comparison():
                 "n_coverage": len(in_interval_flags),
             },
         })
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 @app.route("/api/comparison/overview", methods=["GET"])
@@ -5170,6 +5339,20 @@ def api_comparison_overview():
             (province,) + scope_params,
         )
         persistence = persistence_comparison(cur.fetchall())
+        # เทียบ LGB/XGB บนชั่วโมงเดียวกัน: shadow log มีค่าของทั้งสองโมเดล ส่วนค่าจริงและค่าที่ routing ใช้อยู่ใน prediction_log
+        # ทุกจังหวัด ไม่ขึ้นกับ scope เพราะ shadow log มีแต่โมเดลรุ่นที่ใช้อยู่
+        cur.execute("SELECT MIN(predicted_at_utc) FROM prediction_shadow_log")
+        paired_since = cur.fetchone()[0]
+        cur.execute(
+            """SELECT s.province, s.predicted_at_utc, s.lgb_p50, s.lgb_lo, s.lgb_hi, s.xgb_p50, s.xgb_lo, s.xgb_hi,
+                      p.predicted_pm25, p.pm25_lo, p.pm25_hi, COALESCE(p.actual_pm25_calibrated, p.actual_pm25)
+               FROM prediction_shadow_log s
+               JOIN prediction_log p ON p.province = s.province AND p.predicted_at_utc = s.predicted_at_utc
+                                    AND p.horizon = s.horizon
+               WHERE p.actual_pm25 IS NOT NULL"""
+        )
+        paired = paired_model_summary(cur.fetchall(), province)
+        paired.update({"since_utc": paired_since, "min_days": PAIRED_MIN_DAYS})
         cur.close()
         conn.close()
 
@@ -5263,11 +5446,12 @@ def api_comparison_overview():
             "by_model": by_model,
             "best_horizon": best,
             "worst_horizon": worst,
+            "paired_models": paired,
         })
-    except ValueError as e:
+    except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return _server_error(e)
 
 
 if __name__ == "__main__":
@@ -5301,7 +5485,7 @@ if __name__ == "__main__":
     else:
         ssl_context = "adhoc"
     # LAN=1 ให้เครื่องอื่นในวงแลนเดียวกันเข้าได้ (ไว้ทดสอบมือถือ) ไม่ตั้งก็ใช้ 127.0.0.1
-    # ค่าเริ่มต้นปลอดภัยกว่า เพราะ DEBUG=True เปิด debugger ของ Werkzeug อยู่ ถ้าเปิดให้ทั้งวงแลนเข้าได้ตลอด
-    # ก็เสี่ยงโดยไม่จำเป็น
+    # debugger ของ Werkzeug รันโค้ด Python ได้จากหน้าเว็บ จึงเปิดเฉพาะตอนรันบน 127.0.0.1
+    # ส่วน reloader และงานอื่นที่ผูกกับ DEBUG ไม่ขึ้นกับ host
     host = "0.0.0.0" if os.environ.get("LAN") == "1" else "127.0.0.1"
-    app.run(host=host, port=port, debug=DEBUG, ssl_context=ssl_context)
+    app.run(host=host, port=port, debug=DEBUG, use_debugger=DEBUG and host == "127.0.0.1", ssl_context=ssl_context)

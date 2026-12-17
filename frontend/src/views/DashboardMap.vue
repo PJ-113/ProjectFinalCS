@@ -638,19 +638,37 @@ const currentRiskAdvice = computed(() =>
 // เพราะ RISK_SCORE_BREAKPOINTS ใน app.py ตั้งไว้ตามขอบเดียวกัน
 const riskLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === currentRiskScore.value.level));
 
-// เหมือน topBestTime แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
-const bestActivityTimes = computed(() => {
-  if (SAMPLE_EXTRA_CARDS_DATA) return (SAMPLE_RISK_TABLE[riskScoreState.activity] ?? SAMPLE_RISK_TABLE["ปานกลาง"]).times;
+// ระดับสูงสุดของ PM25_LEVELS (แดง) ชั่วโมงที่พยากรณ์ว่าถึงระดับนี้ไม่นำมาแนะนำ
+const WORST_RISK_LEVEL = PM25_LEVELS[PM25_LEVELS.length - 1].status;
+
+// ทุกชั่วโมงที่ใช้เลือก (06:00-20:00) พร้อมคะแนนความเสี่ยงของกิจกรรมที่เลือก
+const scoredActivityHours = computed(() => {
   if (!riskScoreConfig.value) return [];
   const activeHours = forecast.value.filter((f) => f.display_hour_thai >= 6 && f.display_hour_thai <= 20);
   const pool = activeHours.length > 0 ? activeHours : forecast.value;
-  return [...pool]
-    .map((f) => {
-      const r = computeRiskScore(f.pm25, riskScoreConfig.value, riskScoreState.activity);
-      return { ...f, riskScore: r.score, riskLevel: r.level };
-    })
+  return pool.map((f) => {
+    const r = computeRiskScore(f.pm25, riskScoreConfig.value, riskScoreState.activity);
+    return { ...f, riskScore: r.score, riskLevel: r.level };
+  });
+});
+
+// เหมือน topBestTime แต่เรียงตามคะแนนความเสี่ยงของกิจกรรมที่เลือก แทนค่าฝุ่นดิบ
+// ตัดชั่วโมงที่ถึงระดับแดงออก เหลือไม่ถึง 3 ชั่วโมงก็แสดงเท่าที่มี
+const bestActivityTimes = computed(() => {
+  if (SAMPLE_EXTRA_CARDS_DATA) return (SAMPLE_RISK_TABLE[riskScoreState.activity] ?? SAMPLE_RISK_TABLE["ปานกลาง"]).times;
+  return scoredActivityHours.value
+    .filter((f) => f.riskLevel !== WORST_RISK_LEVEL)
     .sort((a, b) => a.riskScore - b.riskScore)
     .slice(0, 3);
+});
+// ทุกชั่วโมงที่ใช้เลือกถึงระดับแดง: แสดงข้อความไม่แนะนำแทนรายการเวลา
+const noSafeActivityTime = computed(
+  () => !SAMPLE_EXTRA_CARDS_DATA && scoredActivityHours.value.length > 0 && bestActivityTimes.value.length === 0
+);
+// ชั่วโมงที่ดีที่สุดยังอยู่ระดับ "เริ่มมีผลกระทบต่อสุขภาพ" หัวข้อจะไม่ใช้คำว่า "เหมาะ"
+const bestActivityStillRisky = computed(() => {
+  const first = bestActivityTimes.value[0];
+  return !!first && first.riskLevel === PM25_LEVELS[PM25_LEVELS.length - 2].status;
 });
 
 // ตำแหน่งของ topBestTime ในแถบรายชั่วโมง (หาเฉพาะหลัง "ตอนนี้" เพราะเวลาเดียวกันมีทั้งข้อมูลย้อนหลังและพยากรณ์)
@@ -1281,8 +1299,16 @@ defineExpose({ loadForecast });
             </div>
             <div class="gauge-ends"><span>{{ t('ปลอดภัย') }}</span><span>{{ t('เสี่ยงสูง') }}</span></div>
             <p class="risk-advice">{{ currentRiskAdvice }}</p>
-            <template v-if="bestActivityTimes.length">
+            <template v-if="noSafeActivityTime">
               <div class="risk-sublabel">{{ t('ช่วงเวลาที่เหมาะกับกิจกรรมนี้มากที่สุด') }}</div>
+              <p class="risk-advice no-safe-time">
+                {{ t('ไม่แนะนำให้ทำกิจกรรมนี้กลางแจ้งในช่วง 24 ชั่วโมงข้างหน้า ลองเลือกกิจกรรมที่เบากว่า หรือทำในอาคารแทน') }}
+              </p>
+            </template>
+            <template v-else-if="bestActivityTimes.length">
+              <div class="risk-sublabel">
+                {{ bestActivityStillRisky ? t('ช่วงเวลาที่เสี่ยงน้อยที่สุดสำหรับกิจกรรมนี้') : t('ช่วงเวลาที่เหมาะกับกิจกรรมนี้มากที่สุด') }}
+              </div>
               <ol class="best-list">
                 <li v-for="point in bestActivityTimes" :key="point.display_time" class="best-row">
                   <span class="best-dot" :class="statusClass(point.riskLevel)"></span>
@@ -1785,6 +1811,7 @@ defineExpose({ loadForecast });
 }
 .medical-disclaimer svg { flex-shrink: 0; margin-top: 3px; }
 .risk-sublabel { margin: 16px 0 4px; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.risk-advice.no-safe-time { margin-top: 6px; color: var(--ink); font-weight: 600; }
 
 /* สรุปวันนี้ */
 .summary-eyebrow { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.8rem; font-weight: 500; }

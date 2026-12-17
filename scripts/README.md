@@ -56,6 +56,10 @@
 |---|---|
 | `compare_model_vs_persistence.py` | เทียบโมเดลกับ persistence บน test set แยกตาม horizon, ฤดู, ระดับฝุ่น |
 | `accuracy_mape.py` | Accuracy = 100% − MAPE บน test set |
+| `interpolation_effect.py` | แถวที่ค่า PM2.5 เป็นค่าเติม (มีข้อมูลอนาคตปน) ทำให้ MAE บน test ดีเกินจริงแค่ไหน |
+| `split_effect.py` | split ที่แบ่งทีละจังหวัดตามจำนวนแถว (ช่วงเวลาทับกันข้ามจังหวัด) ทำให้ MAE บน test ดีเกินจริงแค่ไหน |
+| `coverage_effect.py` | ผลของค่าเติมและ split เดียวกันต่อ coverage ของช่วง 90% และ coverage รายจังหวัด |
+| `live_window_edge_effect.py` | การเติมช่องว่างตอนต้นหน้าต่าง 48 ชม. ใน `build_feature_row()` ทำให้ feature ตอนใช้งานจริงต่างจากตอนเทรนกี่แถว และ MAE ต่างเท่าไร |
 | `backtest_burning_season.py` | MAE และ coverage ช่วงฤดูฝุ่น (ก.พ.–เม.ย.) เทียบช่วงปกติ |
 | `backtest_dayahead_dust_episodes.py` | จำลองพยากรณ์ทั้งวันล่วงหน้าตอน 00:00 น. ในช่วงฝุ่นสูง ปี 2026 |
 | `backtest_recent.py` † | backtest กับข้อมูลจริงหลังช่วงเทรน (ผูกกับโมเดลรุ่นแรก `_20260913`) |
@@ -66,6 +70,7 @@
 | `ensemble_vs_routing.py` | เทียบ Dynamic Routing กับการเฉลี่ยสองโมเดล (ensemble) |
 | `rolling_r2_stability.py` | ตรวจว่า rolling R² ที่ใช้เลือกโมเดลผันผวนแค่ไหนเมื่อมีคู่ข้อมูลน้อย (ข้อมูลจริงจาก `prediction_log`) |
 | `dynamic_routing_live_behavior.py` | สัดส่วนที่ระบบจริงเลือก LightGBM / XGBoost / naive_fallback |
+| `holdout_post_training.py` | วัดโมเดลที่ติดตั้งบนข้อมูลหลังช่วงเทรน (ก.ค. 2569 เป็นต้นไป) ที่ไม่เคยใช้ปรับโมเดล เทียบ persistence, LGB กับ XGB แบบจับคู่ และ routing |
 | `live_vs_persistence.py` | เทียบโมเดลกับ persistence บนข้อมูลจริงที่บันทึกใน DB |
 | `neighbor_staleness_sensitivity.py` | ข้อมูลเพื่อนบ้านเก่าได้นานแค่ไหนโมเดลยังดีกว่า persistence (ใช้ตรวจเกณฑ์ `NEIGHBOR_FRESH_HOURS` ใน `app.py`) |
 | `live_degradation_sensitivity.py` † | ผลของ feature เพื่อนบ้านที่เก่าหรือหายต่อ MAE (ผูกกับโมเดล v2) |
@@ -75,6 +80,7 @@
 | `zeroshot_lopo_confounders.py` | ปัจจัยอื่นที่อาจอธิบาย MAE ของ LOPO (ความสูง, ข้อมูลหาย, ระดับฝุ่น ฯลฯ) |
 | `zeroshot_spatial_distance.py` | MAE ของจังหวัด zero-shot เทียบระยะทางไปจังหวัดที่เทรน (3 จุด เชิงคุณภาพ) |
 | `zeroshot_transfer.py` † | เทียบการเทรนแบบรวมกับไม่รวมจังหวัดทดสอบ (ใช้ชุดข้อมูล `_20260913`) |
+| `zeroshot_leakage_effect.py` | ค่า PM2.5 ของจังหวัด zero-shot ที่เข้าไปใน feature เพื่อนบ้านของชุดเทรน ทำให้ MAE ของ zero-shot ดีเกินจริงแค่ไหน (ร้อยเอ็ดเป็นตัวควบคุม) |
 | `compare_zeroshot_neighbor_pm25.py` | ค่าจริงของจังหวัด zero-shot สัมพันธ์กับเพื่อนบ้านที่เทรนแค่ไหน |
 | `compare_zeroshot_neighbor_predicted.py` | ค่าพยากรณ์ของจังหวัด zero-shot เทียบค่าจริงของตัวเองและของเพื่อนบ้าน |
 | `shap_analysis.py` | SHAP ของโมเดล v3 รันเป็นสคริปต์ได้ผลรวมบน test set และ `app.py` import ไปใช้ทำสรุปรายวัน |
