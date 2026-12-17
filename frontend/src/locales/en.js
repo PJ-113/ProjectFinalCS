@@ -208,6 +208,8 @@ export default {
   'ปลอดภัย': 'Safe',
   'เสี่ยงสูง': 'High risk',
   'ช่วงเวลาที่เหมาะกับกิจกรรมนี้มากที่สุด': 'Best times for this activity',
+  'ช่วงเวลาที่เสี่ยงน้อยที่สุดสำหรับกิจกรรมนี้': 'Lowest-risk times for this activity',
+  'ไม่แนะนำให้ทำกิจกรรมนี้กลางแจ้งในช่วง 24 ชั่วโมงข้างหน้า ลองเลือกกิจกรรมที่เบากว่า หรือทำในอาคารแทน': 'This activity is not recommended outdoors in the next 24 hours. Try a lighter activity or do it indoors.',
 
   // ===== การ์ดคำแนะนำวันนี้ (DailyAdviceCard.vue) =====
   'คำแนะนำวันนี้': "Today's advice",

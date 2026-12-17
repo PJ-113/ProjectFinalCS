@@ -19,6 +19,7 @@ const horizon = ref(12);
 const chartDays = ref(7);
 const model = ref("all");
 const pickerOpen = ref(false);
+const detailsEl = ref(null);
 
 const selectedProvinceMeta = computed(
   () => provinceState.list.find((p) => p.province_en === provinceState.selected) || null
@@ -50,16 +51,16 @@ function qualityForMae(mae) {
 
 function biasVerdict(bias) {
   if (bias == null) return "";
-  if (bias > 0.5) return "มีแนวโน้มทายต่ำกว่าความเป็นจริง";
-  if (bias < -0.5) return "มีแนวโน้มทายสูงกว่าความเป็นจริง";
+  if (bias > 0.5) return "ทายต่ำกว่าจริง";
+  if (bias < -0.5) return "ทายสูงกว่าจริง";
   return "ไม่มีอคติชัดเจน";
 }
 
 function coverageVerdict(pct) {
   if (pct == null) return "";
   const diff = pct - 90;
-  if (Math.abs(diff) <= 5) return "ใกล้เคียงเป้าหมาย ~90%";
-  return diff < 0 ? "ต่ำกว่าเป้าหมาย ~90% (ช่วงแคบไป)" : "สูงกว่าเป้าหมาย ~90% (ช่วงกว้างเกินจำเป็น)";
+  if (Math.abs(diff) <= 5) return "ใกล้เป้า 90%";
+  return diff < 0 ? "ต่ำกว่าเป้า (ช่วงแคบไป)" : "สูงกว่าเป้า (ช่วงกว้างไป)";
 }
 
 const fmtInt = (n) => (n ?? 0).toLocaleString("en-US");
@@ -113,6 +114,35 @@ const selectedImprove = computed(() => {
 const byModel = computed(() =>
   (overview.value?.by_model || []).map((m) => ({ ...m, label: MODEL_LABEL[m.model_used] || m.model_used }))
 );
+
+// เทียบ LGB กับ XGB บนชั่วโมงเดียวกัน (จาก prediction_shadow_log) ค่ารวมทุกจังหวัดอยู่บน จังหวัดที่เลือกอยู่ล่าง
+const PAIRED_ROWS = [
+  { key: "lgb", label: "LightGBM" },
+  { key: "xgb", label: "XGBoost" },
+  { key: "routed", label: "ที่ระบบใช้จริง (routing)" },
+];
+const paired = computed(() => overview.value?.paired_models || null);
+const pairedBlocks = computed(() => {
+  const p = paired.value;
+  if (!p) return [];
+  return [
+    { key: "all", title: "ทุกจังหวัด", data: p.all },
+    { key: "province", title: selectedProvinceMeta.value?.province_th || "จังหวัดที่เลือก", data: p.province },
+  ];
+});
+const pairedSinceText = computed(() => {
+  const s = paired.value?.since_utc;
+  if (!s) return "";
+  return new Date(s).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+});
+const pairedCountText = (d) => `${fmtInt(d.n_pairs)} คู่ จาก ${fmtInt(d.n_rounds)} รอบ ใน ${fmtInt(d.n_days)} วัน`;
+function pairedDiffText(d) {
+  const diff = d.lgb_minus_xgb_mae;
+  if (diff == null) return "";
+  if (diff === 0) return "LightGBM กับ XGBoost มี MAE เท่ากัน";
+  const pct = d.lgb_minus_xgb_pct != null ? ` (${Math.abs(d.lgb_minus_xgb_pct)}%)` : "";
+  return `LightGBM ${diff < 0 ? "ต่ำกว่า" : "สูงกว่า"} XGBoost ${Math.abs(diff).toFixed(2)} µg/m³${pct}`;
+}
 
 // ---------- กราฟค่าพยากรณ์เทียบค่าจริง ----------
 const series = ref(null);
@@ -230,25 +260,30 @@ function loadAll() {
   loadSeries();
 }
 
-onMounted(loadAll);
+onMounted(() => {
+  loadAll();
+  // จอกว้างวางรายละเอียดทางเทคนิคไว้ใต้กราฟฝั่งซ้าย เปิดไว้ให้เลยเพื่อใช้พื้นที่ข้างการ์ดเจาะดู
+  if (detailsEl.value && window.matchMedia("(min-width: 1024px)").matches) detailsEl.value.open = true;
+});
 watch(() => provinceState.selected, loadAll);
 </script>
 
 <template>
   <div class="compare-page" :class="quality ? 'quality-' + quality.cls : ''">
     <div class="wrap">
-      <div class="top-row">
+      <header class="page-head">
+        <h1 class="page-title">เปรียบเทียบผลพยากรณ์</h1>
         <button type="button" class="province-chip" aria-haspopup="dialog" @click="pickerOpen = true">
           <MapPin :size="18" :stroke-width="2" aria-hidden="true" />
           <span class="province-chip-name">{{ selectedProvinceMeta?.province_th || "..." }}</span>
           <span v-if="selectedProvinceMeta?.is_zero_shot" class="zs-badge">zero-shot</span>
           <ChevronDown :size="16" :stroke-width="2" aria-hidden="true" />
         </button>
-      </div>
-      <h1 class="page-title">เปรียบเทียบผลพยากรณ์</h1>
+      </header>
 
-      <!-- 1. สรุปความแม่นยำโดยรวม -->
-      <section class="card hero-card" aria-label="สรุปความแม่นยำโดยรวม">
+      <div class="layout">
+      <!-- 1. สรุปความแม่นยำโดยรวม: MAE, เทียบ persistence, coverage, bias -->
+      <section class="card hero-card area-hero" aria-label="สรุปความแม่นยำโดยรวม">
         <div v-if="overviewState === 'loading'" class="skeleton skeleton-hero"></div>
         <div v-else-if="overviewState === 'error'" class="error-box">
           <p>โหลดภาพรวมความแม่นยำไม่สำเร็จ</p>
@@ -256,34 +291,47 @@ watch(() => provinceState.selected, loadAll);
         </div>
         <div v-else-if="!hasMatched" class="hero-empty">
           ยังไม่มีข้อมูลค่าจริงมาเทียบเลยสักคู่ (มีการพยากรณ์ไว้ทั้งหมด {{ fmtInt(overview.n_total) }} รายการ)
-          — เปิดหน้านี้ใหม่อีกครั้งหลังผ่านไปสักพัก
+          เปิดหน้านี้ใหม่อีกครั้งหลังผ่านไปสักพัก
         </div>
-        <template v-else>
-          <span class="verdict">
-            <component :is="quality.icon" :size="20" :stroke-width="2.4" aria-hidden="true" />
-            {{ quality.label }}
-          </span>
-          <div class="big">
-            <span class="big-label">MAE</span>
-            <span class="big-num">±{{ fmt2(overview.overall_mae) }}</span>
-            <span class="big-unit">µg/m³</span>
+        <div v-else class="hero-grid">
+          <div class="hero-main">
+            <span class="verdict">
+              <component :is="quality.icon" :size="20" :stroke-width="2.4" aria-hidden="true" />
+              {{ quality.label }}
+            </span>
+            <div class="big">
+              <span class="big-label">MAE</span>
+              <span class="big-num">±{{ fmt2(overview.overall_mae) }}</span>
+              <span class="big-unit">µg/m³</span>
+            </div>
+            <p class="fine">
+              {{ fmtInt(overview.n_matched) }} คู่ ทุก horizon เฉพาะ v3<template v-if="sinceText"> ตั้งแต่ {{ sinceText }}</template>
+            </p>
           </div>
-          <div v-if="persistence && persistence.n > 0" class="vs">
-            <template v-if="persistence.improve_pct >= 0">ดีกว่า persistence (ค่าปัจจุบันตอนพยากรณ์) <b>{{ persistence.improve_pct }}%</b></template>
-            <template v-else>แย่กว่า persistence (ค่าปัจจุบันตอนพยากรณ์) <b>{{ Math.abs(persistence.improve_pct) }}%</b></template>
-            <span class="vs-sub">(persistence MAE ±{{ fmt2(persistence.persistence_mae) }})</span>
-          </div>
-          <div class="fine">
-            คิดจากข้อมูลที่เทียบได้ <b>{{ fmtInt(overview.n_matched) }}</b> คู่ ทุก horizon รวมกัน เฉพาะ live (v3)<template v-if="sinceText"> ตั้งแต่ {{ sinceText }}</template>
-            และ{{ biasVerdict(overview.overall_bias) }}
-          </div>
-        </template>
+          <dl class="hero-stats">
+            <div v-if="persistence && persistence.n > 0">
+              <dt>{{ persistence.improve_pct >= 0 ? "ดีกว่า persistence" : "แย่กว่า persistence" }}</dt>
+              <dd>{{ Math.abs(persistence.improve_pct) }}%</dd>
+              <span class="hs-sub">MAE ±{{ fmt2(persistence.persistence_mae) }}</span>
+            </div>
+            <div>
+              <dt>Coverage 90%</dt>
+              <dd>{{ overview.overall_coverage_pct != null ? overview.overall_coverage_pct + "%" : "–" }}</dd>
+              <span class="hs-sub">{{ coverageVerdict(overview.overall_coverage_pct) }}</span>
+            </div>
+            <div>
+              <dt>Bias</dt>
+              <dd>{{ fmtSigned(overview.overall_bias) }}</dd>
+              <span class="hs-sub">{{ biasVerdict(overview.overall_bias) }}</span>
+            </div>
+          </dl>
+        </div>
       </section>
 
-      <!-- 2. MAE ต่อ horizon เทียบ persistence + เลือก horizon -->
-      <section v-if="hasMatched" class="card" aria-label="ความแม่นยำตามระยะเวลาที่พยากรณ์ล่วงหน้า">
-        <h2 class="section-title">ความแม่นยำ ตามระยะเวลาที่พยากรณ์ล่วงหน้า</h2>
-        <p class="section-cap">MAE (µg/m³) ของทุก horizon ตั้งแต่ t+1 ถึง t+24 เทียบกับ persistence แตะกราฟหรือเลื่อนแถบด้านล่างเพื่อเลือก horizon</p>
+      <!-- 2. MAE ต่อ horizon เทียบ persistence แตะจุดเพื่อเลือก horizon ให้การ์ดถัดไป -->
+      <section v-if="hasMatched" class="card area-hz" aria-label="ความแม่นยำตามระยะเวลาที่พยากรณ์ล่วงหน้า">
+        <h2 class="section-title">ความแม่นยำตามชั่วโมงล่วงหน้า</h2>
+        <p class="section-cap">MAE (µg/m³) ของ t+1 ถึง t+24 เทียบ persistence แตะจุดเพื่อเจาะดู horizon นั้น</p>
         <div v-if="hzChart" class="chart-wrap">
           <svg :viewBox="`0 0 ${HZ.w} ${HZ.h}`" width="100%" role="img" aria-label="MAE ต่อ horizon ของโมเดลเทียบ persistence">
             <g v-for="tk in hzChart.ticks" :key="tk.v">
@@ -322,45 +370,49 @@ watch(() => provinceState.selected, loadAll);
           <span><i class="key-line"></i>โมเดล (Dynamic Routing)</span>
           <span><i class="key-dash"></i>Persistence</span>
         </div>
-
-        <div class="picker">
-          <button type="button" class="step" :disabled="horizon <= 1" aria-label="horizon ก่อนหน้า" @click="setHorizon(horizon - 1)">
-            <ChevronLeft :size="18" :stroke-width="2" aria-hidden="true" />
-          </button>
-          <span class="hval">t+{{ horizon }} ชม.</span>
-          <button type="button" class="step" :disabled="horizon >= 24" aria-label="horizon ถัดไป" @click="setHorizon(horizon + 1)">
-            <ChevronRight :size="18" :stroke-width="2" aria-hidden="true" />
-          </button>
-          <input
-            type="range"
-            min="1"
-            max="24"
-            :value="horizon"
-            aria-label="เลือก horizon"
-            @input="setHorizon(Number($event.target.value))"
-          />
-        </div>
-        <div v-if="selectedRow" class="readout">
-          <div><div class="ro-k">MAE โมเดล</div><div class="ro-v">±{{ fmt2(selectedRow.model_mae_paired) }}</div></div>
-          <div><div class="ro-k">MAE persistence</div><div class="ro-v">±{{ fmt2(selectedRow.persistence_mae) }}</div></div>
-          <div>
-            <div class="ro-k">{{ selectedImprove != null && selectedImprove < 0 ? "แย่กว่า persistence" : "ดีกว่า persistence" }}</div>
-            <div class="ro-v">{{ selectedImprove != null ? Math.abs(selectedImprove) + "%" : "–" }}</div>
-          </div>
-          <div>
-            <div class="ro-k">Coverage (n)</div>
-            <div class="ro-v">
-              {{ selectedRow.coverage_pct != null ? selectedRow.coverage_pct + "%" : "–" }}
-              <span class="ro-n">({{ fmtInt(selectedRow.n_paired) }})</span>
-            </div>
-          </div>
-        </div>
       </section>
 
-      <!-- 3. ค่าพยากรณ์เทียบค่าจริง -->
-      <section class="card" aria-label="ค่าพยากรณ์เทียบค่าจริง">
+      <!-- 3. เจาะดูทีละ horizon: ตัวเลือก + ตัวเลขของ horizon นั้น + กราฟค่าพยากรณ์เทียบค่าจริง -->
+      <section class="card area-drill" aria-label="เจาะดูทีละ horizon">
+        <div class="drill-head">
+          <h2 class="section-title">เจาะดูทีละ horizon</h2>
+          <div class="picker">
+            <button type="button" class="step" :disabled="horizon <= 1" aria-label="horizon ก่อนหน้า" @click="setHorizon(horizon - 1)">
+              <ChevronLeft :size="18" :stroke-width="2" aria-hidden="true" />
+            </button>
+            <span class="hval">t+{{ horizon }} ชม.</span>
+            <button type="button" class="step" :disabled="horizon >= 24" aria-label="horizon ถัดไป" @click="setHorizon(horizon + 1)">
+              <ChevronRight :size="18" :stroke-width="2" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <input
+          class="hz-range"
+          type="range"
+          min="1"
+          max="24"
+          :value="horizon"
+          aria-label="เลือก horizon"
+          @input="setHorizon(Number($event.target.value))"
+        />
+        <dl v-if="selectedRow" class="readout">
+          <div><dt>MAE โมเดล</dt><dd>±{{ fmt2(selectedRow.model_mae_paired) }}</dd></div>
+          <div><dt>MAE persistence</dt><dd>±{{ fmt2(selectedRow.persistence_mae) }}</dd></div>
+          <div>
+            <dt>{{ selectedImprove != null && selectedImprove < 0 ? "แย่กว่า persistence" : "ดีกว่า persistence" }}</dt>
+            <dd>{{ selectedImprove != null ? Math.abs(selectedImprove) + "%" : "–" }}</dd>
+          </div>
+          <div>
+            <dt>Coverage</dt>
+            <dd>
+              {{ selectedRow.coverage_pct != null ? selectedRow.coverage_pct + "%" : "–" }}
+              <span class="ro-n">n={{ fmtInt(selectedRow.n_paired) }}</span>
+            </dd>
+          </div>
+        </dl>
+
         <div class="chart-head">
-          <h2 class="section-title">ค่าพยากรณ์ เทียบค่าจริง (t+{{ horizon }} ชม.)</h2>
+          <h3 class="sub-title">ค่าพยากรณ์เทียบค่าจริง</h3>
           <div class="range-seg" role="group" aria-label="ช่วงเวลาของกราฟ">
             <button
               v-for="d in RANGE_OPTIONS"
@@ -373,10 +425,9 @@ watch(() => provinceState.selected, loadAll);
         </div>
         <p class="section-cap">
           <template v-if="chart">
-            ช่วง {{ chartDays }} วันล่าสุด เทียบได้ {{ fmtInt(chart.n) }} คู่<template v-if="model !== 'all'"> เฉพาะ {{ MODEL_LABEL[model] }}</template><template v-if="seriesSummary && seriesSummary.mae != null"> มี MAE ±{{ fmt2(seriesSummary.mae) }} µg/m³</template>
-            <br />กราฟแสดงเฉพาะชั่วโมงที่มีข้อมูล ช่วงที่ไม่มีข้อมูลจะต่อเส้นกันเลย
+            {{ chartDays }} วันล่าสุด {{ fmtInt(chart.n) }} คู่<template v-if="model !== 'all'"> เฉพาะ {{ MODEL_LABEL[model] }}</template><template v-if="seriesSummary && seriesSummary.mae != null"> MAE ±{{ fmt2(seriesSummary.mae) }} µg/m³</template>
           </template>
-          <template v-else>ช่วง {{ chartDays }} วันล่าสุด</template>
+          <template v-else>{{ chartDays }} วันล่าสุด</template>
         </p>
 
         <div v-if="seriesState === 'loading'" class="skeleton skeleton-chart"></div>
@@ -385,8 +436,8 @@ watch(() => provinceState.selected, loadAll);
           <button class="retry-btn" @click="loadSeries">ลองอีกครั้ง</button>
         </div>
         <div v-else-if="!chart" class="empty-msg">
-          ยังไม่มีข้อมูลค่าจริงให้เปรียบเทียบสำหรับ t+{{ horizon }} ชม. ใน {{ chartDays }} วันล่าสุด
-          — ต้องรอจนถึงเวลาที่พยากรณ์ไว้ก่อน แล้วเปิดหน้านี้ใหม่อีกครั้ง
+          ยังไม่มีค่าจริงให้เทียบสำหรับ t+{{ horizon }} ชม. ใน {{ chartDays }} วันล่าสุด
+          ต้องรอจนถึงเวลาที่พยากรณ์ไว้ก่อน แล้วเปิดหน้านี้ใหม่
         </div>
         <template v-else>
           <div class="chart-wrap">
@@ -418,37 +469,69 @@ watch(() => provinceState.selected, loadAll);
             <span><i class="key-swatch" style="background: var(--band)"></i>ช่วงความเชื่อมั่น 90%</span>
             <span v-if="chart.threshold != null"><i class="key-threshold"></i>เกณฑ์ 37.5</span>
           </div>
+          <p class="key-note">ชั่วโมงที่ไม่มีข้อมูลจะต่อเส้นข้ามไป</p>
         </template>
       </section>
 
-      <!-- 4. Coverage / Bias -->
-      <div v-if="hasMatched" class="tiles">
-        <div class="tile">
-          <div class="tile-t">Coverage ช่วงความเชื่อมั่น 90%</div>
-          <div class="tile-n">{{ overview.overall_coverage_pct != null ? overview.overall_coverage_pct + "%" : "–" }}</div>
-          <div class="tile-d">
-            {{ coverageVerdict(overview.overall_coverage_pct) }} (n={{ fmtInt(overview.overall_n_coverage) }})
-          </div>
-        </div>
-        <div class="tile">
-          <div class="tile-t">Bias ค่าเอนเอียงเฉลี่ย</div>
-          <div class="tile-n">{{ fmtSigned(overview.overall_bias) }}</div>
-          <div class="tile-d">{{ biasVerdict(overview.overall_bias) }} (+ = ทายต่ำกว่าจริง)</div>
-        </div>
-      </div>
-
       <!-- 5. รายละเอียดทางเทคนิค -->
-      <details class="card details-card">
+      <details ref="detailsEl" class="card details-card area-details">
         <summary>
           ดูรายละเอียดทางเทคนิค
           <ChevronDown class="chev" :size="16" :stroke-width="2" aria-hidden="true" />
         </summary>
         <div class="details-body">
+          <template v-if="paired">
+            <h3 class="sub-title">เทียบ LightGBM กับ XGBoost บนชั่วโมงเดียวกัน</h3>
+            <p class="details-note top">
+              ระบบเก็บค่าของทั้งสองโมเดลทุกรอบที่พยากรณ์<template v-if="pairedSinceText"> ตั้งแต่ {{ pairedSinceText }}</template>
+              ทุกค่าในส่วนนี้คิดจากชั่วโมงชุดเดียวกัน จึงเทียบกันได้ตรงๆ
+            </p>
+            <div v-for="b in pairedBlocks" :key="b.key" class="paired-block">
+              <div class="paired-head">
+                <span class="paired-title">{{ b.title }}</span>
+                <span class="paired-count">{{ pairedCountText(b.data) }}</span>
+              </div>
+              <div v-if="b.data.enough" class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>โมเดล</th>
+                      <th class="num">MAE</th>
+                      <th class="num">Coverage</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="r in PAIRED_ROWS" :key="r.key" :class="{ routed: r.key === 'routed' }">
+                      <td>{{ r.label }}</td>
+                      <td class="num">{{ fmt2(b.data.models[r.key].mae) }}</td>
+                      <td class="num">{{ b.data.models[r.key].coverage_pct != null ? b.data.models[r.key].coverage_pct + "%" : "–" }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="paired-diff">{{ pairedDiffText(b.data) }}</p>
+              </div>
+              <template v-else>
+                <div class="paired-bar" role="progressbar" :aria-valuenow="b.data.n_days" aria-valuemin="0" :aria-valuemax="paired.min_days">
+                  <i :style="{ width: Math.min(100, (100 * b.data.n_days) / paired.min_days) + '%' }"></i>
+                </div>
+                <p class="details-note tight">
+                  {{ b.key === "province" ? "ข้อมูลจังหวัดนี้ยังน้อย" : "ข้อมูลยังน้อย" }}
+                  จะแสดงตัวเลขเมื่อมีข้อมูลอย่างน้อย {{ paired.min_days }} วัน
+                </p>
+              </template>
+            </div>
+            <p class="details-note">
+              ผลทดสอบบนข้อมูลหลังช่วงเทรน (2 ก.ค.–9 ธ.ค. 2569, 1.24 ล้านคู่): ทั้งสองโมเดลไม่ต่างกันอย่างมีนัยสำคัญ
+              ตัวเลขในส่วนนี้ใช้ติดตามผลตอนใช้งานจริง ไม่ใช่ข้อสรุปว่าโมเดลไหนดีกว่า
+            </p>
+          </template>
+
+          <h3 class="sub-title spaced">แถวที่ routing เลือกแต่ละโมเดล</h3>
           <div class="table-wrap" v-if="byModel.length">
             <table>
               <thead>
                 <tr>
-                  <th>โมเดลที่ Dynamic Routing เลือก</th>
+                  <th>โมเดล</th>
                   <th class="num">n</th>
                   <th class="num">MAE</th>
                   <th class="num">Bias</th>
@@ -467,6 +550,10 @@ watch(() => provinceState.selected, loadAll);
             </table>
           </div>
           <p v-else class="details-note">ยังไม่มีข้อมูลแยกตามโมเดล</p>
+          <p v-if="byModel.length" class="details-note">
+            แต่ละโมเดลคิดจากชั่วโมงที่ routing เลือกให้ ซึ่งเป็นคนละชุดกัน ใช้ดูว่าแต่ละโมเดลทำงานได้ดีแค่ไหนตอนถูกเลือก
+            แต่เทียบตัวเลขของสองโมเดลตรงๆ ไม่ได้
+          </p>
 
           <div class="ctl">
             <label>
@@ -477,11 +564,13 @@ watch(() => provinceState.selected, loadAll);
             </label>
           </div>
           <p class="details-note">
-            นับเฉพาะรุ่นที่ deploy อยู่ (v3) และ live data รุ่นก่อนหน้า (v2 ป้ายเวลาผิด, pooled เดิม, single-station) ไม่นำมาคิด
-            Fallback ไม่มี coverage เพราะช่วงกว้างเป็น 0 ส่วน persistence เทียบบนคู่ชุดเดียวกับโมเดล
+            นับเฉพาะโมเดลรุ่นที่ใช้งานอยู่ (v3) และเฉพาะค่าที่พยากรณ์ตอนใช้งานจริง ไม่นับโมเดลรุ่นก่อนหน้า
+            (v2 ที่ป้ายเวลาผิด, โมเดลรวมหลายจังหวัดรุ่นแรก และโมเดลสถานีเดียว)
+            Fallback (ถ้ามี) ไม่มี coverage เพราะช่วงกว้างเป็น 0 ส่วน persistence เทียบบนคู่ชุดเดียวกับโมเดล
           </p>
         </div>
       </details>
+      </div>
     </div>
 
     <ProvincePickerSheet
@@ -527,7 +616,22 @@ watch(() => provinceState.selected, loadAll);
 
 .wrap { max-width: 640px; margin: 0 auto; }
 
-.top-row { display: flex; align-items: center; gap: 12px; }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.layout > .card { margin-bottom: 0; }
+@media (min-width: 1024px) {
+  .wrap { max-width: 1120px; }
+  .layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "hero hero" "hz drill" "details drill";
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+  }
+  .area-hero { grid-area: hero; }
+  .area-hz { grid-area: hz; }
+  .area-drill { grid-area: drill; }
+  .area-details { grid-area: details; }
+}
 .province-chip {
   display: inline-flex;
   align-items: center;
@@ -557,7 +661,7 @@ watch(() => provinceState.selected, loadAll);
   font-family: var(--font-display);
   font-size: 1.45rem;
   font-weight: 700;
-  margin: 16px 0 2px;
+  margin: 0;
 }
 .subtitle { color: var(--muted); font-size: 0.9rem; margin: 0 0 16px; line-height: 1.5; }
 
@@ -577,6 +681,10 @@ watch(() => provinceState.selected, loadAll);
 }
 .compare-page:not([class*="quality-"]) .hero-card { border-color: var(--line); }
 .verdict { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 0.95rem; }
+.hero-grid { display: grid; gap: 18px; }
+@media (min-width: 760px) {
+  .hero-grid { grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 40px; }
+}
 .big { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 4px; flex-wrap: wrap; }
 .big-label { font-size: 1rem; font-weight: 600; }
 .big-num {
@@ -587,10 +695,19 @@ watch(() => provinceState.selected, loadAll);
   font-variant-numeric: tabular-nums;
 }
 .big-unit { font-size: 0.95rem; font-weight: 600; }
-.vs { font-size: 1rem; font-weight: 600; margin: 8px 0 6px; }
-.vs b { font-size: 1.15rem; }
-.vs-sub { font-weight: 400; font-size: 0.9rem; margin-left: 0.3em; }
-.fine { font-size: 0.8rem; opacity: 0.85; line-height: 1.55; }
+.fine { font-size: 0.8rem; opacity: 0.85; line-height: 1.55; margin: 6px 0 0; }
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--hero-ink) 18%, transparent);
+}
+@media (min-width: 760px) { .hero-stats { padding-top: 0; border-top: 0; } }
+.hero-stats dt { font-size: 0.75rem; opacity: 0.8; }
+.hero-stats dd { margin: 2px 0 0; font-size: 1.2rem; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.hs-sub { display: block; font-size: 0.72rem; opacity: 0.8; line-height: 1.4; margin-top: 2px; }
 .hero-empty { font-size: 0.92rem; line-height: 1.6; color: var(--ink); }
 
 .section-title { font-size: 1rem; font-weight: 700; margin: 0 0 4px; }
@@ -622,7 +739,9 @@ watch(() => provinceState.selected, loadAll);
 }
 .range-seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
 .range-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.picker { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+.drill-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.drill-head .section-title { margin: 0; }
+.picker { display: flex; align-items: center; gap: 8px; }
 .step {
   width: 40px;
   height: 40px;
@@ -646,13 +765,21 @@ watch(() => provinceState.selected, loadAll);
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.picker input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
-.readout { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
-.readout > div { background: var(--track); border-radius: 14px; padding: 10px 12px; min-width: 0; }
-.ro-k { font-size: 0.72rem; color: var(--muted); }
-.ro-v { font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
-.ro-n { font-weight: 400; font-size: 0.78rem; color: var(--muted); }
-@media (max-width: 520px) { .readout { grid-template-columns: repeat(2, 1fr); } }
+.hz-range { display: block; width: 100%; margin: 12px 0 0; accent-color: var(--accent); }
+.readout {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 18px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.readout dt { font-size: 0.72rem; color: var(--muted); }
+.readout dd { margin: 2px 0 0; font-weight: 700; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.ro-n { font-weight: 400; font-size: 0.72rem; color: var(--muted); margin-left: 2px; }
+@media (max-width: 520px) { .readout { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; } }
+.key-note { font-size: 0.72rem; color: var(--muted); margin: 6px 0 0; }
 
 .chart-wrap { overflow-x: auto; margin: 0 -4px; }
 .chart-wrap svg { display: block; max-height: 300px; }
@@ -673,19 +800,7 @@ watch(() => provinceState.selected, loadAll);
 .chart-wrap :deep(.pred-line) { fill: none; stroke: var(--predicted); stroke-width: 2.2; stroke-linejoin: round; }
 .chart-wrap :deep(.actual-dot) { fill: var(--actual); }
 
-.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
-.tile { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; min-width: 0; }
-.tile-t { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
-.tile-n {
-  font-family: var(--font-display);
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-.tile-d { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.45; }
 @media (max-width: 400px) {
-  .tiles { grid-template-columns: 1fr; }
   .big-num { font-size: 2.5rem; }
 }
 
@@ -723,6 +838,18 @@ th { color: var(--muted); font-weight: 600; }
 }
 .ctl select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .details-note { font-size: 0.78rem; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
+.details-note.top { margin: 2px 0 12px; }
+.details-note.tight { margin-top: 6px; }
+.sub-title { font-size: 0.9rem; font-weight: 700; margin: 0; }
+.sub-title.spaced { margin-top: 22px; margin-bottom: 6px; }
+.paired-block { padding: 10px 0 12px; border-top: 1px solid var(--line); }
+.paired-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.paired-title { font-weight: 600; font-size: 0.85rem; }
+.paired-count { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.paired-diff { font-size: 0.82rem; font-weight: 600; margin: 8px 0 0; }
+tr.routed td { font-weight: 700; }
+.paired-bar { height: 8px; background: var(--track); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+.paired-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
 
 .empty-msg { color: var(--muted); font-size: 0.85rem; text-align: center; padding: 24px; }
 
