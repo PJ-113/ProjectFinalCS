@@ -955,7 +955,7 @@ defineExpose({ loadForecast });
 
       <!-- Content -->
       <div v-else key="content" class="layout">
-        <div class="col-primary">
+        <div v-if="riskAlertText || dataQualityPrimary || trendDirection === 'down'" class="banners">
           <!-- คำเตือนฝุ่นสูง: สูงเกินไปสำหรับใคร ถึงเมื่อไหร่ และหมายเหตุข้อจำกัดของโมเดล (สิ่งที่ควรทำอยู่ในการ์ด
                "คำแนะนำวันนี้" ไม่ใส่ซ้ำที่นี่) เต็มเสมอ ไม่พับ ไม่รวมกับ banner อื่น เพราะเป็นเรื่องความปลอดภัย -->
           <div v-if="riskAlertText" class="banner banner-warn" role="alert">
@@ -1009,6 +1009,8 @@ defineExpose({ loadForecast });
             <div class="banner-text">{{ improvingTrendMessage }}</div>
           </div>
 
+        </div>
+
           <!-- การ์ดหลัก: ค่า PM2.5 ตอนนี้ -->
           <section class="hero" :aria-label="t('PM2.5 ตอนนี้')">
             <div class="hero-head">
@@ -1056,6 +1058,8 @@ defineExpose({ loadForecast });
             </div>
           </section>
 
+        <!-- คำแนะนำกับสรุปวันนี้ อยู่คู่กันในคอลัมน์ซ้ายบน PC -->
+        <div class="notes-col">
           <!-- คำแนะนำวันนี้ ใต้ค่า PM2.5 -->
           <DailyAdviceCard v-if="adviceIds" :ids="adviceIds" :risk-group="riskGroup" />
 
@@ -1112,7 +1116,6 @@ defineExpose({ loadForecast });
           </section>
         </div>
 
-        <div class="col-secondary">
           <!-- พยากรณ์อากาศรายชั่วโมง: การ์ดกับกราฟเส้น เลื่อนดูได้ทั้งย้อนหลัง 24 ชม. และล่วงหน้า 24 ชม. -->
           <section class="card chart-card">
             <div class="card-head chart-head">
@@ -1258,7 +1261,7 @@ defineExpose({ loadForecast });
           </section>
 
           <!-- ความเสี่ยงตามกิจกรรมของคุณ -->
-          <section v-if="SHOW_EXTRA_CARDS" class="card">
+          <section v-if="SHOW_EXTRA_CARDS" class="card activity-card">
             <h2>{{ t('ความเสี่ยงจากฝุ่นตามกิจกรรม') }}</h2>
             <p class="card-caption">{{ t('เลือกความหนักของกิจกรรมกลางแจ้งที่วางแผนจะทำ') }}</p>
             <div class="segmented" role="group" :aria-label="t('ความหนักของกิจกรรม')">
@@ -1317,7 +1320,6 @@ defineExpose({ loadForecast });
               </ol>
             </template>
           </section>
-        </div>
       </div>
       </Transition>
     </div>
@@ -1411,10 +1413,44 @@ defineExpose({ loadForecast });
 
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .layout { display: flex; flex-direction: column; gap: 16px; }
-.col-primary, .col-secondary { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.banners, .notes-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
+/* PC: แถวบนเป็นคำเตือน แถวถัดมาค่าฝุ่นตอนนี้ (ซ้าย) คู่แผนที่ (ขวา) แล้วพยากรณ์รายชั่วโมงเต็มแถว
+   แถวล่างคำแนะนำกับสรุปวันนี้ (ซ้าย) คู่ความเสี่ยงตามกิจกรรม (ขวา) มือถือยังเรียงเป็นคอลัมน์เดียวตามลำดับใน template
+   แผนที่ต้องอยู่นอก .layout เพราะ Leaflet สร้างครั้งเดียวตอน mount ส่วน .layout ถูกสร้างใหม่ทุกครั้งที่โหลดพยากรณ์
+   จึงให้ .wrap เป็น grid และ .layout ใช้ subgrid แถว/คอลัมน์เดียวกัน แผนที่จะได้วางข้างการ์ดค่าฝุ่นได้
+   ถ้าไม่มี banner ทุกอย่างเลื่อนขึ้นหนึ่งแถว ไม่เหลือแถวว่างกับระยะ gap ส่วนเกิน */
 @media (min-width: 960px) {
-  .layout { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
+  .top-row { grid-column: 1 / -1; margin-bottom: 0; }
+  /* .wrap > นำหน้าเพื่อให้ชนะกฎ .map-overview-card เดิมท้ายไฟล์ ที่ใส่ margin-bottom ไว้สำหรับมือถือ
+     ไม่งั้นการ์ดแผนที่จะสั้นกว่าการ์ดค่าฝุ่นเท่ากับ margin นั้น */
+  .wrap > .map-overview-card {
+    grid-column: 2; grid-row: 2; align-self: stretch; margin-bottom: 0;
+    display: flex; flex-direction: column;
+  }
+  .map-overview-card .map-card-inner { flex: 1; min-height: 300px; }
+  .map-overview-card .leaflet-container-el { position: absolute; inset: 0; height: auto; }
+  .layout {
+    grid-column: 1 / -1; grid-row: 2 / span 3;
+    display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; gap: 20px; align-items: start;
+  }
+  .hero { grid-column: 1; grid-row: 1; align-self: stretch; }
+  .chart-card { grid-column: 1 / -1; grid-row: 2; }
+  .notes-col { grid-column: 1; grid-row: 3; }
+  .activity-card { grid-column: 2; grid-row: 3; }
+  /* มี banner: banner เต็มแถวบน ที่เหลือเลื่อนลงหนึ่งแถว */
+  .layout:has(> .banners) { grid-row: 2 / span 4; }
+  .banners { grid-column: 1 / -1; grid-row: 1; }
+  .layout:has(> .banners) > .hero { grid-row: 2; }
+  .layout:has(> .banners) > .chart-card { grid-row: 3; }
+  .layout:has(> .banners) > .notes-col,
+  .layout:has(> .banners) > .activity-card { grid-row: 4; }
+  .wrap:has(> .layout > .banners) .map-overview-card { grid-row: 3; }
+  /* ตอนโหลดหรือโหลดไม่สำเร็จ ให้อยู่คอลัมน์ซ้าย แผนที่อยู่แถวบนสุดทางขวา */
+  .wrap > .stack, .wrap > .error-box { grid-column: 1; grid-row: 2 / span 4; }
+  .wrap:has(> .stack) .map-overview-card,
+  .wrap:has(> .error-box) .map-overview-card { align-self: start; }
 }
 
 /* banners */
