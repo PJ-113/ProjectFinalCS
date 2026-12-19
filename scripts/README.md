@@ -187,4 +187,4 @@
 | `run_mobile_test.ps1` | เตรียมทุกอย่างสำหรับทดสอบ Web Push บนมือถือผ่าน LAN ในคำสั่งเดียว |
 | `generate_dev_cert.py` | สร้าง TLS cert สำหรับทดสอบผ่าน HTTPS บนมือถือ |
 | `promote_admin.py` | ตั้ง user ให้เป็น admin |
-| `simulate_push_notification.py` | ส่ง Web Push ตัวอย่างไปยังอุปกรณ์ที่สมัครไว้ โดยไม่แตะ log ของการพยากรณ์ |
+| `simulate_push_notification.py` | ส่ง Web Push ทดสอบไปยังเครื่องที่สมัครไว้: `current` ส่งข้อความจากข้อมูลจริงรอบล่าสุด (ตัดสินเงื่อนไขแบบเดียวกับ scheduler แต่ไม่ดูว่าเคยส่งแล้วหรือยัง) หรือข้อความตัวอย่างแต่ละแบบ; `list` ดู id เครื่อง, `--sub` ส่งเครื่องเดียว, `--dry-run` ดูข้อความโดยไม่ส่ง |
