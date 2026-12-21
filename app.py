@@ -1962,11 +1962,18 @@ def _find_keyword_occurrences(message_text, keyword, max_gap=_MAX_FLEX_GAP):
     return occurrences
 
 
-def _mentioned_levels(message_text):
+# คำชมทั่วไปในรายการของระดับ "ดี" ใช้จับข้อความที่บอกว่าอากาศดีกว่าความจริงได้ แต่ไม่ได้แปลว่าแย่กว่า "ดีมาก"
+# ตอนเช็กว่าข้อความบอกแย่กว่าความจริงจึงไม่นับคำเหล่านี้ ไม่งั้นข้อความวันดีมากที่เขียนว่า "น่าพอใจ" ถูกปัดตก
+_SOFT_POSITIVE_KEYWORDS = ("ปลอดภัย", "อากาศโปร่ง", "น่าพอใจ")
+
+
+def _mentioned_levels(message_text, ignore=()):
 
     all_occurrences = []
     for _, level_name, keywords in PM25_LEVELS:
         for kw in keywords:
+            if kw in ignore:
+                continue
             is_flexible = not isinstance(kw, str)
             for start, end in _find_keyword_occurrences(message_text, kw, max_gap=_MAX_FLEX_GAP_STATUS):
                 all_occurrences.append((start, end, level_name, is_flexible))
@@ -2120,7 +2127,8 @@ def validate_health_message(message_text, predicted_pm25, risk_group="ทั่�
         return False, actual_level, _fallback_message(actual_level)
 
     mentioned_indices = [_level_index(name) for name in mentioned_levels]
-    if any(idx > actual_idx for idx in mentioned_indices):
+    strict_indices = [_level_index(name) for name in _mentioned_levels(message_text, ignore=_SOFT_POSITIVE_KEYWORDS)]
+    if any(idx > actual_idx for idx in strict_indices):
         return False, actual_level, _fallback_message(actual_level)  # บอกว่าแย่กว่าความจริง
     if all(idx < actual_idx for idx in mentioned_indices):
         return False, actual_level, _fallback_message(actual_level)  # บอกว่าดีกว่าความจริง
@@ -2296,21 +2304,23 @@ VALID_RISK_GROUPS = set(_USER_GROUP_TONE.keys())
 # คำแนะนำเฉพาะของแต่ละ (กลุ่มเสี่ยง, ระดับฝุ่นจริง) ใส่เพิ่มใน prompt คู่กับ _USER_GROUP_TONE ไม่ได้ใช้แทน
 # เป็นแนวทางให้ LLM เลือกใช้ ไม่บังคับให้ยกไปทั้งประโยค ข้อความที่ได้ยังต้องผ่าน validate_health_message() เหมือนเดิม
 # (ข้อความใน _USER_GROUP_TONE ห้ามแก้ เพราะ tests/manual/test_risk_group_e2e.py เทียบข้อความตรงๆ)
-# หมายเหตุ: ร่างขึ้นเอง ไม่ใช่คำแนะนำทางการแพทย์ ควรทบทวนก่อนใช้จริง
+# ระดับที่เริ่มแนะนำหน้ากากอ้างอิงประกาศกรมควบคุมมลพิษ เรื่อง ดัชนีคุณภาพอากาศของประเทศไทย พ.ศ. 2566
+# (กลุ่มเสี่ยงตั้งแต่ระดับปานกลาง ประชาชนทั่วไปตั้งแต่ระดับเริ่มมีผลกระทบต่อสุขภาพ) ให้ตรงกับ PROTECTIVE_ADVICE_RULES
+# แต่ไม่ใช่คำแนะนำทางการแพทย์
 _RISK_GROUP_ACTION_HINTS = {
     ("ทั่วไป", "ดีมาก"): "ทำกิจกรรมกลางแจ้งได้เต็มที่ตามปกติ",
     ("ทั่วไป", "ดี"): "ทำกิจกรรมกลางแจ้งได้ตามปกติ",
     ("ทั่วไป", "ปานกลาง"): "ยังทำกิจกรรมกลางแจ้งได้ตามปกติ แต่ควรสังเกตอาการตนเองหากรู้สึกระคายเคือง",
-    ("ทั่วไป", "เริ่มมีผลกระทบต่อสุขภาพ"): "ควรลดระยะเวลาหรือความหนักของกิจกรรมกลางแจ้งลงจากปกติ",
-    ("ทั่วไป", "มีผลกระทบต่อสุขภาพ"): "ควรเลี่ยงกิจกรรมกลางแจ้งที่ใช้แรงมาก และสวมหน้ากากป้องกันฝุ่นหากจำเป็นต้องออกนอกอาคาร",
+    ("ทั่วไป", "เริ่มมีผลกระทบต่อสุขภาพ"): "ควรลดระยะเวลาหรือความหนักของกิจกรรมกลางแจ้งลงจากปกติ และสวมหน้ากากป้องกันฝุ่นเมื่ออยู่นอกอาคาร",
+    ("ทั่วไป", "มีผลกระทบต่อสุขภาพ"): "ควรเลี่ยงกิจกรรมกลางแจ้งที่ใช้แรงมาก และสวมหน้ากาก N95 หากจำเป็นต้องออกนอกอาคาร",
     ("เด็ก-ผู้สูงอายุ", "ดีมาก"): "เด็กและผู้สูงอายุทำกิจกรรมกลางแจ้งได้ตามปกติ",
     ("เด็ก-ผู้สูงอายุ", "ดี"): "เด็กและผู้สูงอายุทำกิจกรรมกลางแจ้งได้ตามปกติ แต่ควรสังเกตอาการหากทำกิจกรรมต่อเนื่องเป็นเวลานาน",
-    ("เด็ก-ผู้สูงอายุ", "ปานกลาง"): "เด็กและผู้สูงอายุควรลดระยะเวลาทำกิจกรรมกลางแจ้งลงบ้าง และสังเกตอาการระคายเคืองตาหรือจมูก",
+    ("เด็ก-ผู้สูงอายุ", "ปานกลาง"): "เด็กและผู้สูงอายุควรลดระยะเวลาทำกิจกรรมกลางแจ้งลงบ้าง สวมหน้ากากป้องกันฝุ่นเมื่อออกนอกอาคาร และสังเกตอาการระคายเคืองตาหรือจมูก",
     ("เด็ก-ผู้สูงอายุ", "เริ่มมีผลกระทบต่อสุขภาพ"): "เด็กและผู้สูงอายุควรเลี่ยงกิจกรรมกลางแจ้งที่ใช้แรงมาก และสวมหน้ากากป้องกันฝุ่นหากต้องออกนอกอาคาร",
     ("เด็ก-ผู้สูงอายุ", "มีผลกระทบต่อสุขภาพ"): "เด็กและผู้สูงอายุควรงดกิจกรรมกลางแจ้ง อยู่ในอาคารที่มีอากาศถ่ายเทดี และสวมหน้ากาก N95 หากจำเป็นต้องออกนอกอาคาร",
     ("มีโรคประจำตัว", "ดีมาก"): "ผู้มีโรคประจำตัวทำกิจกรรมกลางแจ้งได้ตามปกติ",
     ("มีโรคประจำตัว", "ดี"): "ผู้มีโรคประจำตัวทำกิจกรรมกลางแจ้งได้ตามปกติ แต่ควรพกยาประจำตัวติดตัวไว้เสมอ",
-    ("มีโรคประจำตัว", "ปานกลาง"): "ผู้มีโรคประจำตัวทางเดินหายใจควรลดกิจกรรมกลางแจ้งที่ใช้แรงมาก และพกยาประจำตัวติดตัว",
+    ("มีโรคประจำตัว", "ปานกลาง"): "ผู้มีโรคประจำตัวทางเดินหายใจควรลดกิจกรรมกลางแจ้งที่ใช้แรงมาก สวมหน้ากากป้องกันฝุ่นเมื่อออกนอกอาคาร และพกยาประจำตัวติดตัว",
     ("มีโรคประจำตัว", "เริ่มมีผลกระทบต่อสุขภาพ"): "ผู้มีโรคประจำตัวควรเลี่ยงกิจกรรมกลางแจ้ง พกยาประจำตัวติดตัวเสมอ และสวมหน้ากาก N95 หากต้องออกนอกอาคาร",
     ("มีโรคประจำตัว", "มีผลกระทบต่อสุขภาพ"): "ผู้มีโรคประจำตัวควรงดออกนอกอาคารโดยไม่จำเป็น พกยาประจำตัวติดตัวตลอดเวลา และสวมหน้ากาก N95 เมื่อจำเป็นต้องออกนอกอาคาร",
 }
@@ -2404,11 +2414,21 @@ def _group_shap_pairs(shap_pairs):
     return grouped, members
 
 
+# พิกัดสถานีคงที่ทุกวัน ไม่ใช่สาเหตุที่ผู้อ่านทำอะไรได้ สรุปวันนี้จึงไม่ใส่ใน prompt อันดับถัดไปขึ้นมาแทน
+_SUMMARY_EXCLUDED_FACTORS = ("lat", "lon")
+
+
 def _top_shap_factors(shap_pairs, limit=3):
     """ปัจจัยที่ส่งเข้า prompt สรุปวันนี้ ใช้ทั้งตอนสร้าง prompt และตอนเก็บลง daily_nlg_log.nlg_inputs
     จะได้เป็นชุดเดียวกันเสมอ"""
     grouped, _ = _group_shap_pairs(shap_pairs)
-    return grouped[:limit]
+    return [p for p in grouped if p[0] not in _SUMMARY_EXCLUDED_FACTORS][:limit]
+
+
+def _has_directional_narrative(feature_name, direction):
+    """ปัจจัยนี้มีคำบรรยายตามทิศใน _FACTOR_NARRATIVE_TH ไหม ถ้าไม่มี (เช่น อุณหภูมิฝั่งดันลง ทิศทางลม)
+    prompt จะมีแค่ชื่อปัจจัย จึงต้องอยู่ในกลุ่มที่ไม่บอกทิศ ไม่งั้น LLM เขียนเป็นเหตุผลตามหัวข้อกลุ่มเอง"""
+    return (feature_name, direction) in _FACTOR_NARRATIVE_TH and feature_name not in _DIRECTIONLESS_FACTORS
 
 
 def _shap_direction(val):
@@ -2424,7 +2444,7 @@ def _format_shap_factor_lines(shap_pairs, limit=3):
     sections = {"up": [], "down": [], "none": []}
     for name, val in top_factors:
         direction = _shap_direction(val)
-        key = "none" if name in _DIRECTIONLESS_FACTORS else direction
+        key = direction if _has_directional_narrative(name, direction) else "none"
         sections[key].append(f"- {_factor_narrative_th(name, direction)}")
     headers = {
         "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
@@ -2463,6 +2483,7 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f"(2) สาเหตุหลักโดยอ้างอิงจากปัจจัยที่ให้มาข้างต้นเท่านั้น ห้ามเดาสาเหตุเอง "
         f"ห้ามระบุช่วงเวลาของวัน (เช่น ช่วงเช้า ช่วงบ่าย ช่วงเย็น กลางคืน) เว้นแต่ข้อเท็จจริงด้านบนระบุไว้ "
         f"ปัจจัยที่ไม่ได้บอกว่าสูง ต่ำ เพิ่มขึ้น หรือลดลง ให้กล่าวถึงตามที่เขียนไว้ ห้ามสรุปทิศทางเอง "
+        f'ห้ามใช้คำว่า "สะสม" (เช่น "ฝุ่นสะสม" หรือ "ค่าฝุ่นที่สะสมมา") เพราะข้อมูลที่ให้ไม่ได้บอกว่าฝุ่นสะสมเพิ่มขึ้น '
         f"ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
         f"และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
         f"ถ้ามีทั้งสองกลุ่ม ให้บอกว่าอะไรทำให้ฝุ่นสูงขึ้นและอะไรช่วยให้ลดลง "
@@ -2671,16 +2692,18 @@ def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanat
     assert table in _DAILY_NLG_TABLES
     conn = get_db_connection()
     cur = conn.cursor()
+    # สองคำขอสร้างแถวเดียวกันพร้อมกันได้ (UNIQUE วัน/กลุ่ม/จังหวัด) แถวแรกชนะ แถวหลังไม่ error
+    # คืน False ถ้าแถวนี้มีอยู่แล้ว ผู้เรียกจะได้ไม่ log ว่าสร้างสำเร็จ
     if table == "daily_nlg_log":
         cur.execute(
             """INSERT INTO daily_nlg_log
                (date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc, nlg_inputs)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (date_thai, risk_group, province) DO NOTHING""",
             (date_thai, risk_group, province, daily_avg_pm25, explanation_text, bool(used_fallback), generated_at_utc,
              nlg_inputs_json),
         )
     else:
-        # กันไว้เผื่อสองคำขอสร้างแถวเดียวกันพร้อมกัน (UNIQUE วัน/กลุ่ม/จังหวัด) แถวแรกชนะ แถวหลังไม่ error
         cur.execute(
             """INSERT INTO daily_nlg_local_log
                (date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback, generated_at_utc,
@@ -2690,9 +2713,11 @@ def save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanat
             (date_thai, risk_group, province, daily_avg_pm25, explanation_text, bool(used_fallback), generated_at_utc,
              nlg_inputs_json, llm_model),
         )
+    inserted = cur.rowcount == 1
     conn.commit()
     cur.close()
     conn.close()
+    return inserted
 
 
 REP_HORIZON_FOR_SHAP = 12
@@ -2738,6 +2763,8 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     # ปัจจัยกลุ่มค่าฝุ่นย้อนหลังเก็บค่าของสมาชิกไว้ใน members ด้วย ย้อนดูได้ว่ารวมจากอะไร
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
+    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt และปัจจัยที่ไม่มีคำบรรยายตามทิศอยู่กลุ่มไม่บอกทิศ ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+undirected_none"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
@@ -2797,9 +2824,12 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
                 forecast, feature_row, model_used, risk_group, details=nlg_inputs
             )
             generated_at_utc = thai_now.tz_convert("UTC").isoformat()
-            save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text, used_fallback,
-                               generated_at_utc, nlg_inputs=nlg_inputs)
-            print(f"[nlg-daily] generated for {date_thai} ({risk_group}, {province}): avg_pm25={daily_avg_pm25}, fallback={used_fallback}")
+            inserted = save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text,
+                                          used_fallback, generated_at_utc, nlg_inputs=nlg_inputs)
+            if inserted:
+                print(f"[nlg-daily] generated for {date_thai} ({risk_group}, {province}): avg_pm25={daily_avg_pm25}, fallback={used_fallback}")
+            else:
+                print(f"[nlg-daily] {date_thai} ({risk_group}, {province}) already saved by another request; kept the existing row")
         except Exception as e:
             print(f"[nlg-daily] generation failed for {date_thai} ({risk_group}, {province}): {e}")
 

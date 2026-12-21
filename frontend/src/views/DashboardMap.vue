@@ -1070,8 +1070,10 @@ defineExpose({ loadForecast });
               <div class="summary-eyebrow">
                 <Sparkles :size="18" :stroke-width="2" aria-hidden="true" />
                 <!-- เวลาที่สร้างสรุปจริงจาก backend ยังไม่มีสรุปหรือไม่รู้เวลาก็ไม่ใส่เวลา -->
-                <span v-if="dailySummary.generated_at_th && !localSummaryShown">{{ t('สรุปวันนี้ · อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
+                <span v-if="dailySummary.generated_at_th && !localSummaryShown">{{ t('สรุปวันนี้ อัปเดต {time}', { time: clock(dailySummary.generated_at_th) }) }}</span>
                 <span v-else>{{ t('สรุปวันนี้') }}</span>
+                <!-- ตอนแสดงฉบับเดียว ป้ายข้อความสำรองอยู่แถวหัวการ์ด ตอนแสดงสองฉบับอยู่ใต้ค่าเฉลี่ยของแต่ละฉบับ -->
+                <span v-if="!localSummaryShown && dailySummary.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
               </div>
               <div v-if="localSummaryShown" class="summary-switch" role="group" :aria-label="t('แหล่งที่สร้างสรุป')">
                 <button

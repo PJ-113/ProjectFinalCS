@@ -170,7 +170,7 @@ export default {
   'ฝุ่นต่ำสุด': 'Lowest PM2.5',
   'เสี่ยง': 'Risk',
   'เฉพาะช่วง 06:00–20:00 น.': 'Only 06:00–20:00',
-  'สรุปวันนี้ · อัปเดต {time}': "Today's summary · updated {time}",
+  'สรุปวันนี้ อัปเดต {time}': "Today's summary, updated {time}",
   'สรุปวันนี้': "Today's summary",
   'ประมวลผลบนเครื่อง': 'on-device',
   'แหล่งที่สร้างสรุป': 'Summary source',
