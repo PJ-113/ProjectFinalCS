@@ -27,8 +27,6 @@ const logoIcon = '/pwa-192x192.png'
 const SHOW_EXTRA_FEATURES = true
 // เปิด/ปิดลิงก์หน้าเปรียบเทียบ (/compare) สิทธิ์เข้าหน้าจริงเช็คที่ route guard ใน router/index.js
 const SHOW_COMPARE = true
-// เปิด/ปิดลิงก์หน้าแผนที่ (/map) ตอนนี้ปิดไว้ เพราะรวมเข้าไปในหน้าแรกแล้ว (DashboardMap.vue)
-const SHOW_MAP = false
 
 const notifOpen = ref(false)
 const notifWrapperEl = ref(null)
@@ -125,7 +123,6 @@ const historyItems = computed(() =>
         <router-link to="/history" class="nav-tab" active-class="nav-tab-active">{{ t('ข้อมูลย้อนหลัง') }}</router-link>
         <router-link to="/news" class="nav-tab" active-class="nav-tab-active">{{ t('ข่าว') }}</router-link>
         <router-link v-if="SHOW_COMPARE && isAdmin()" to="/compare" class="nav-tab" active-class="nav-tab-active">{{ t('เปรียบเทียบ') }}</router-link>
-        <router-link v-if="SHOW_MAP" to="/map" class="nav-tab" active-class="nav-tab-active">Maps</router-link>
       </nav>
     </div>
     <div v-if="SHOW_EXTRA_FEATURES" class="app-header-auth">

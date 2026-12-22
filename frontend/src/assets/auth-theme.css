@@ -1,5 +1,5 @@
 /* Shared design tokens for AppHeader + auth views (Login/Register/Profile) only.
-   ForecastView/CompareView keep their own independently-scoped tokens untouched. */
+   DashboardMap/CompareView keep their own independently-scoped tokens untouched. */
 :root {
   --auth-bg: #f8fafc;
   --auth-card-bg: rgba(255, 255, 255, 0.7);

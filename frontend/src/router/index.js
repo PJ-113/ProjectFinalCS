@@ -6,8 +6,7 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
-      // รวม Dashboard (ForecastView เดิม) กับแผนที่ (MapView เดิม) เป็นหน้าเดียวแล้ว
-      // คือ DashboardMap.vue ซึ่งเป็นหน้าแรก (/) แทน ForecastView
+      // หน้าแรก: พยากรณ์รายจังหวัดคู่แผนที่ภาพรวมทั้งภาค
       path: '/',
       name: 'forecast',
       component: DashboardMap,
@@ -31,16 +30,9 @@ const router = createRouter({
       meta: { requiresAdmin: true },
     },
     {
-      // หน้าแผนที่เดิม ไม่อยู่ในเมนูแล้วหลังรวมเข้าหน้าแรก เก็บ route กับไฟล์ไว้เผื่อย้อนกลับ
+      // ลิงก์/bookmark เก่าของหน้าแผนที่ แผนที่อยู่ในหน้าแรกแล้ว
       path: '/map',
-      name: 'map',
-      component: () => import('../views/MapView.vue'),
-    },
-    {
-      // หน้า Dashboard เดิม (ก่อนรวมกับแผนที่) ไม่อยู่ในเมนูแล้ว เก็บ route กับไฟล์ไว้เผื่อย้อนกลับ
-      path: '/dashboard-old',
-      name: 'dashboard-old',
-      component: () => import('../views/ForecastView.vue'),
+      redirect: '/',
     },
     {
       path: '/notifications',
