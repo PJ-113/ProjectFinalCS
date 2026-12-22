@@ -30,12 +30,6 @@ export const notificationState = reactive({
   staleHours: null,
 })
 
-const WARNING_ADVICE_BY_RISK_GROUP = {
-  ทั่วไป: 'โปรดระมัดระวังเพิ่มเติม',
-  'เด็ก-ผู้สูงอายุ': 'กลุ่มเด็ก/ผู้สูงอายุควรหลีกเลี่ยงกิจกรรมกลางแจ้งเป็นเวลานานและระมัดระวังเป็นพิเศษ',
-  มีโรคประจำตัว: 'ผู้มีโรคประจำตัวทางเดินหายใจควรหลีกเลี่ยงกิจกรรมกลางแจ้งและเตรียมอุปกรณ์ป้องกัน',
-}
-
 // คำเรียกกลุ่มเสี่ยงที่ขึ้นต้นคำเตือน ("{who} ควรระวังฝุ่นตอนนี้") ต้องตรงกับ _RISK_WHO_TH ใน app.py
 const RISK_WHO = { ทั่วไป: 'ทุกคน', 'เด็ก-ผู้สูงอายุ': 'เด็กและผู้สูงอายุ', มีโรคประจำตัว: 'ผู้มีโรคประจำตัว' }
 
@@ -88,12 +82,6 @@ function buildRiskAlertMain(alert, riskGroup) {
     ? t('{who} ควรระวังฝุ่นช่วง {time}', { who, time: startLabel + clock(alert.start_display_time) })
     : t('{who} ควรระวังฝุ่นช่วง {start}–{end}', { who, start: startLabel + alert.start_display_time, end: untilLabel + clock(alert.until_display_time) })
   return { title, sub: t('ฝุ่นจะสูงอยู่ประมาณ {h} ชั่วโมง', { h: hours }) }
-}
-
-// ใช้ใน ForecastView (หน้าเก่า ไม่อยู่ในเมนูแล้ว) หน้าแรกกับกระดิ่งเปลี่ยนไปใช้ buildRiskAlert แล้ว
-export function buildWarningMessage(riskGroup) {
-  const advice = WARNING_ADVICE_BY_RISK_GROUP[riskGroup] || WARNING_ADVICE_BY_RISK_GROUP['ทั่วไป']
-  return t('ช่วงนี้ PM2.5 อยู่ในระดับสูง ค่าพยากรณ์อาจต่ำกว่าความจริงเล็กน้อยในช่วงมลพิษสูง {advice}', { advice: t(advice) })
 }
 
 // ระดับฝุ่นเปลี่ยน: transition คือ { from_level, to_level, from_pm25, to_pm25, direction, levels_moved }

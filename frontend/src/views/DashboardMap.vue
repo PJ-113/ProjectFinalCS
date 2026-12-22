@@ -312,7 +312,7 @@ const pickerOpen = ref(false);
 // index ของช่องที่เลือกในแถบรายชั่วโมง (null = ยังไม่เลือก)
 const selectedIdx = ref(null);
 
-// statusClass/severityVar/PM25_LEVELS อยู่ใน pm25Levels.js (ใช้ร่วมกับ MapView.vue)
+// statusClass/severityVar/PM25_LEVELS อยู่ใน pm25Levels.js (ใช้ร่วมกับหน้าอื่น)
 
 // ชื่อ class ที่ตั้งสี --hero-bg/--hero-ink ของการ์ดหลักตามระดับ ดู .aqi-* ใน <style>
 function bodyClassFor(status) {

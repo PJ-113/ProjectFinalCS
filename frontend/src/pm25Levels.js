@@ -28,20 +28,6 @@ export function scaleMarkerPct(pm25) {
   return ((i + frac) / PM25_LEVELS.length) * 100;
 }
 
-import { t } from "./i18n";
-
-// คำแนะนำสั้นๆ ใต้ค่า PM2.5 ตอนนี้ ตามระดับที่ backend ส่งมา
-const ADVICE_BY_STATUS = {
-  ดีมาก: "อากาศดีมาก ทำกิจกรรมกลางแจ้งได้ตามปกติ",
-  ดี: "อากาศดี ทำกิจกรรมกลางแจ้งได้ตามปกติ",
-  ปานกลาง: "อากาศพอใช้ กลุ่มเสี่ยงควรลดกิจกรรมกลางแจ้งที่ใช้แรงมากเป็นเวลานาน",
-  เริ่มมีผลกระทบต่อสุขภาพ: "ควรลดกิจกรรมกลางแจ้ง กลุ่มเสี่ยงควรสวมหน้ากากป้องกันฝุ่นเมื่อออกนอกอาคาร",
-  มีผลกระทบต่อสุขภาพ: "หลีกเลี่ยงกิจกรรมกลางแจ้ง และสวมหน้ากาก N95 หากจำเป็นต้องออกนอกอาคาร",
-};
-export function adviceForStatus(status) {
-  return t(ADVICE_BY_STATUS[status] || "");
-}
-
 // ค่า pm25 -> ชื่อตัวแปรสี CSS (--excellent/--good/--moderate/--unhealthy/--bad)
 export function severityVar(pm25) {
   return levelForPm25(pm25).cssVar;

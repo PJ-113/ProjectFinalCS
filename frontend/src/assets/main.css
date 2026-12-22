@@ -10,7 +10,7 @@
   --app-bottom-offset: 0px;
 
   /* โทเคนสีธีมใหม่ (พื้นเรียบ การ์ดทึบ) — ใช้ร่วมกันใน Profile/Notifications/AppHeader dropdown/
-     ProvincePickerSheet; ForecastView/MapView ประกาศค่าชุดเดียวกันซ้ำในตัวเอง (scoped ทับได้) */
+     ProvincePickerSheet; DashboardMap/CompareView ประกาศค่าชุดเดียวกันซ้ำในตัวเอง (scoped ทับได้) */
   --ground: #f6f4ef;
   --card: #ffffff;
   --ink: #16181d;
