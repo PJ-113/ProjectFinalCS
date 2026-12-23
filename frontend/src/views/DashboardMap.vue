@@ -1,14 +1,14 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
-  Laugh, Smile, Meh, Frown, Angry, ThermometerSun, Droplets, Wind,
   MapPin, ChevronDown, ChevronRight, TriangleAlert, Info, Sparkles,
   Sun, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning,
-  TrendingUp, TrendingDown, Footprints, Bike, Flame,
+  TrendingUp, TrendingDown, Footprints, Bike, Flame, SportShoe,
+  Wind, Droplet, Clock, Thermometer, Gauge, Activity, ArrowUp, ArrowDown,
 } from "@lucide/vue";
 import {
   fetchForecast, fetchCurrentPm25, formatCardTime,
-  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage, riskJump,
+  buildRiskAlert, RISK_ALERT_NOTE, buildImprovingTrendMessage, riskJump, bellPing,
 } from "../notifications";
 import { riskScoreState, setActivity, ACTIVITY_LEVELS, ACTIVITY_EXAMPLES, computeRiskScore, riskScoreAdvice } from "../riskScore";
 import { provinceState, selectProvince } from "../provinces";
@@ -16,6 +16,8 @@ import { statusClass, severityHex, PM25_LEVELS, scaleMarkerPct } from "../pm25Le
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
 import { smoothPathD } from "../chartPath";
 import DailyAdviceCard from "../components/DailyAdviceCard.vue";
+import HeroDustField from "../components/HeroDustField.vue";
+import HeroMoodFace from "../components/HeroMoodFace.vue";
 import { t, clock, isEn, localeState, provinceName } from "../i18n";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -70,12 +72,28 @@ function highlightProvinceOnMap(provinceEn) {
   if (target) {
     target.setStyle(BOUNDARY_STYLE_SELECTED);
     target.bringToFront();
-    mapInstance.fitBounds(target.getBounds(), { padding: [40, 40] });
+    flyToProvince(target);
   }
   focusedProvince.value = provinceEn;
   if (lastOverviewProvinces.length) createOrUpdateMarkers(lastOverviewProvinces);
 }
 
+
+// ค่อยๆ บินไปจังหวัดที่เลือก เผื่อขอบล่างให้การ์ดลอย (map-focus-card) ไม่บังจังหวัด
+// การ์ดลอยแสดงเฉพาะจอเล็กกว่า PC_LAYOUT_QUERY (บน PC เห็นค่าในการ์ดข้างแผนที่และกราฟอยู่แล้ว)
+// มือถือ: แผนที่สูงแค่ 240px จึงเว้นขอบให้น้อยที่สุดที่ปุ่มซูมออก (บน) กับการ์ด (ล่าง) ยังไม่บังจังหวัด
+// PC: ไม่มีการ์ด เว้นขอบเท่ากันทุกด้าน
+const PC_LAYOUT_QUERY = "(min-width: 960px)";
+const FOCUS_PADDING_MOBILE = { paddingTopLeft: [24, 50], paddingBottomRight: [24, 100] };
+const FOCUS_PADDING_PC = { padding: [40, 40] };
+const mapReduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+function focusPadding() {
+  return typeof matchMedia === "function" && matchMedia(PC_LAYOUT_QUERY).matches ? FOCUS_PADDING_PC : FOCUS_PADDING_MOBILE;
+}
+function flyToProvince(layer) {
+  if (mapReduceMotion) mapInstance.fitBounds(layer.getBounds(), focusPadding());
+  else mapInstance.flyToBounds(layer.getBounds(), { ...focusPadding(), duration: 0.7 });
+}
 
 function focusProvince(provinceEn) {
   selectProvince(provinceEn);
@@ -107,6 +125,33 @@ function createOrUpdateMarkers(provinces) {
 }
 
 let lastOverviewProvinces = [];
+// การ์ดลอยของจังหวัดที่เลือก: ค่าตอนนี้จากชุดเดียวกับหมุด และค่าสูงสุดของชั่วโมงข้างหน้าในรอบพยากรณ์ล่าสุด
+// (peak_24h_* จาก /api/provinces/overview)
+const overviewRows = ref([]);
+
+// "2026-12-23 14:00" (เวลาไทย) -> "วันนี้ 14:00 น." / "พรุ่งนี้ 14:00 น."
+function peakTimeLabel(str) {
+  const [datePart, timePart] = str.split(" ");
+  const [y, m, d] = datePart.split("-").map(Number);
+  const time = isEn() ? timePart : `${timePart} น.`;
+  const today = new Date();
+  const sameDay = today.getFullYear() === y && today.getMonth() === m - 1 && today.getDate() === d;
+  return sameDay ? t("วันนี้ {time}", { time }) : t("พรุ่งนี้ {time}", { time });
+}
+
+const focusCard = computed(() => {
+  const row = overviewRows.value.find((r) => r.province_en === focusedProvince.value);
+  if (!row || row.current_pm25 == null) return null;
+  return {
+    slug: row.province_en,
+    name: provinceName(row),
+    pm25: row.current_pm25,
+    status: row.current_status,
+    peak: row.peak_24h_pm25,
+    peakColor: row.peak_24h_pm25 != null ? severityHex(row.peak_24h_pm25) : null,
+    peakTime: row.peak_24h_time_th ? peakTimeLabel(row.peak_24h_time_th) : "",
+  };
+});
 
 async function loadOverview() {
   if (markerByProvince.size === 0) overviewState.value = "loading";
@@ -119,6 +164,7 @@ async function loadOverview() {
     const data = await res.json();
     overviewState.value = "content";
     lastOverviewProvinces = data;
+    overviewRows.value = data;
     createOrUpdateMarkers(data);
   } catch (err) {
     overviewError.value = "";
@@ -137,7 +183,7 @@ function resyncMapSize() {
   
   if (focusedProvince.value) {
     const target = boundaryLayerBySlug.get(focusedProvince.value);
-    if (target) mapInstance.fitBounds(target.getBounds(), { padding: [40, 40] });
+    if (target) mapInstance.fitBounds(target.getBounds(), focusPadding());
   } else {
     fitBoundaryView();
   }
@@ -151,6 +197,8 @@ onMounted(() => {
     maxBounds: ISAAN_MAX_BOUNDS,
     maxBoundsViscosity: 1.0,
     zoomControl: false,
+    // ซูมได้ทีละ 0.25 ไม่งั้นตอนบินไปจังหวัดเล็กบนจอเล็ก ระดับเต็มถัดไปใหญ่เกินกรอบ แผนที่เลยไม่ซูมเข้าเลย
+    zoomSnap: 0.25,
   }).setView(ISAAN_CENTER, ISAAN_ZOOM);
   L.control.zoom({ position: "topright" }).addTo(mapInstance);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -323,19 +371,18 @@ function bodyClassFor(status) {
   return "aqi-bad";
 }
 
-// ไอคอนหน้าคนตามระดับฝุ่น ไล่จากยิ้มกว้างไปหน้าบึ้ง
-function moodIconFor(status) {
-  if (status === "ดีมาก") return Laugh;
-  if (status === "ดี") return Smile;
-  if (status === "ปานกลาง") return Meh;
-  if (status === "เริ่มมีผลกระทบต่อสุขภาพ") return Frown;
-  return Angry;
-}
-
 function activityIconFor(level) {
   if (level === "เบา") return Footprints;
-  if (level === "หนัก") return Flame;
+  if (level === "หนัก") return SportShoe;
   return Bike;
+}
+
+// ไอคอนของปุ่มที่เพิ่งกดเด้งหนึ่งครั้ง (ไม่เด้งตอนเปิดหน้า) ล้างค่าเมื่อแอนิเมชันจบ ให้กดซ้ำแล้วเด้งอีกได้
+const activityIconPop = ref(null);
+function pickActivity(level) {
+  setActivity(level);
+  activityIconPop.value = null;
+  requestAnimationFrame(() => { activityIconPop.value = level; });
 }
 
 // ไอคอนอากาศจากรหัส WMO ที่ Open-Meteo ส่งมา (hourly_timeline[].weather_code) ใช้กับการ์ดรายชั่วโมง
@@ -521,7 +568,106 @@ function drawWeatherChart(pts) {
       svg.appendChild(circle);
     });
   }
+  // เส้นตั้งตอนลากดูค่า (scrubbing) วาดก่อนเส้นกราฟไม่ได้เพราะ drawPath เพิ่มทีหลัง จึงแทรกไว้หน้าเส้นแรก
+  if (scrubbing.value && selectedIdx.value != null) {
+    const guide = document.createElementNS(ns, "line");
+    guide.setAttribute("x1", xFor(selectedIdx.value)); guide.setAttribute("x2", xFor(selectedIdx.value));
+    guide.setAttribute("y1", padding.top - 6); guide.setAttribute("y2", height - padding.bottom);
+    guide.setAttribute("stroke", "var(--ink)"); guide.setAttribute("stroke-width", "1.2"); guide.setAttribute("opacity", "0.45");
+    svg.appendChild(guide);
+  }
   drawPath("pm25", yPm, "var(--w-pm25)", "pm25-area-gradient");
+}
+
+// ลากดูค่าบนกราฟ: เมาส์ชี้แล้วเลือกชั่วโมงนั้นทันที ส่วนนิ้วต้องแตะค้าง SCRUB_HOLD_MS ก่อน
+// (กราฟอยู่ในแถบที่เลื่อนแนวนอน ถ้าลากเลยจะชนกับการเลื่อนแถบ) ระหว่างลากหยุดการเลื่อนแถบไว้
+// ชั่วโมงที่ลากผ่านเป็น selectedIdx เดียวกับการแตะช่อง การ์ดรายละเอียดด้านล่างจึงเปลี่ยนตาม
+const SCRUB_HOLD_MS = 280;
+const SCRUB_MOVE_TOLERANCE_PX = 8;
+const scrubbing = ref(false);
+let scrubHoldTimer = 0;
+let scrubTouchStart = null;
+
+function scrubIndexAt(clientX) {
+  const svg = chartEl.value;
+  if (!svg) return null;
+  const x = clientX - svg.getBoundingClientRect().left - WEATHER_PADDING.left;
+  const n = hourlyTimeline.value.length;
+  return n ? Math.min(n - 1, Math.max(0, Math.floor(x / WEATHER_POINT_GAP))) : null;
+}
+function scrubTo(clientX) {
+  const i = scrubIndexAt(clientX);
+  if (i != null && i !== selectedIdx.value) selectedIdx.value = i;
+}
+function stopScrub() {
+  clearTimeout(scrubHoldTimer);
+  scrubTouchStart = null;
+  if (scrubbing.value) {
+    scrubbing.value = false;
+    drawWeatherChart(hourlyTimeline.value);
+  }
+}
+function onChartMouseMove(e) {
+  if (e.pointerType !== "mouse") return;
+  scrubbing.value = true;
+  scrubTo(e.clientX);
+}
+function onChartTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  const touch = e.touches[0];
+  scrubTouchStart = { x: touch.clientX, y: touch.clientY };
+  clearTimeout(scrubHoldTimer);
+  scrubHoldTimer = setTimeout(() => {
+    scrubbing.value = true;
+    scrubTo(scrubTouchStart?.x ?? touch.clientX);
+    navigator.vibrate?.(10);
+  }, SCRUB_HOLD_MS);
+}
+function onChartTouchMove(e) {
+  const touch = e.touches[0];
+  if (scrubbing.value) {
+    e.preventDefault();
+    scrubTo(touch.clientX);
+  } else if (scrubTouchStart && Math.hypot(touch.clientX - scrubTouchStart.x, touch.clientY - scrubTouchStart.y) > SCRUB_MOVE_TOLERANCE_PX) {
+    // นิ้วขยับก่อนครบเวลาแตะค้าง = ตั้งใจเลื่อนแถบ ไม่ใช่ลากดูค่า
+    clearTimeout(scrubHoldTimer);
+    scrubTouchStart = null;
+  }
+}
+// แตะกราฟเฉยๆ (ไม่ค้าง) เลือกชั่วโมงที่แตะ เหมือนแตะช่องด้านบน
+function onChartClick(e) {
+  if (!scrubbing.value) scrubTo(e.clientX);
+}
+
+// ป้ายลอยเหนือกราฟระหว่างลาก บอกเวลา ค่า ระดับ และอุณหภูมิ
+const scrubBubble = computed(() => {
+  if (!scrubbing.value || selectedIdx.value == null) return null;
+  const p = hourlyTimeline.value[selectedIdx.value];
+  if (!p || p.pm25 == null) return null;
+  const level = PM25_LEVELS.find((l) => p.pm25 <= l.max) || PM25_LEVELS[PM25_LEVELS.length - 1];
+  // ป้ายอยู่ข้างเส้นตั้ง (ขวา ถ้าใกล้ขอบขวาสุดของแถบค่อยย้ายไปซ้าย) ไม่บังตัวเลขในช่องด้านบน
+  const n = hourlyTimeline.value.length;
+  const x = 16 + selectedIdx.value * WEATHER_POINT_GAP + WEATHER_POINT_GAP / 2;
+  const flip = selectedIdx.value >= n - 3;
+  return {
+    left: x,
+    flip,
+    time: p.is_now ? t("ตอนนี้") : clock(p.time),
+    kind: p.is_now ? "" : p.is_forecast ? t("พยากรณ์") : t("ข้อมูลย้อนหลัง"),
+    pm25: p.pm25,
+    level: t(level.status),
+    levelColor: level.hex,
+    temp: p.temp_c,
+  };
+});
+
+// ไอคอนอากาศขยับเบาๆ เฉพาะตอนนี้กับช่วงพยากรณ์ (ช่วงย้อนหลังผ่านไปแล้ว ให้นิ่ง)
+function weatherMotionClass(point) {
+  if (!point.is_forecast && !point.is_now) return "";
+  const code = point.weather_code;
+  if (code === 0) return "wx-spin";
+  if ([51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99].includes(code)) return "wx-bob";
+  return "wx-drift";
 }
 
 // เลื่อนแถวการ์ดและกราฟให้ "ตอนนี้" ชิดซ้าย อยากดูย้อนหลังก็เลื่อนเอง
@@ -549,6 +695,67 @@ const fallbackTimesText = computed(() =>
 
 // คำเตือนฝุ่นสูง ใช้ builder เดียวกับกระดิ่งใน AppHeader.vue (notifications.js) ข้อความจึงตรงกัน
 const riskAlertText = computed(() => (riskAlert.value ? buildRiskAlert(riskAlert.value, riskGroup.value) : null));
+
+// แบนเนอร์เตือนฝุ่นหดเหลือแถบบรรทัดเดียวเมื่อผู้ใช้เลื่อนผ่านมันไปแล้ว (ขอบล่างของแบนเนอร์พ้นใต้ header ขึ้นไป)
+// ไม่ใช้ระยะเลื่อนตายตัว เพราะบนมือถือแบนเนอร์อยู่ใต้แผนที่ ถ้าหดตอนเลื่อนไม่กี่สิบ px จะหดก่อนผู้ใช้อ่านทัน
+// หดครั้งเดียวต่อการโหลดข้อมูล เปลี่ยนจังหวัดหรือโหลดใหม่ (loadForecast) กลับมาเต็มอีกครั้ง
+const riskBannerCompact = ref(false);
+const riskBannerOpen = ref(false);
+let riskBannerObserver = null;
+function watchRiskBanner(el) {
+  riskBannerObserver?.disconnect();
+  riskBannerObserver = null;
+  if (!el || typeof IntersectionObserver !== "function") return;
+  const headerPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-header-h")) || 64;
+  riskBannerObserver = new IntersectionObserver((entries) => {
+    const e = entries[0];
+    if (!e.isIntersecting && e.boundingClientRect.bottom <= headerPx) {
+      flyRiskBannerToBell(el, headerPx);
+      riskBannerCompact.value = true;
+      riskBannerOpen.value = false;
+    }
+  }, { rootMargin: `-${headerPx}px 0px 0px 0px` });
+  riskBannerObserver.observe(el);
+}
+onUnmounted(() => riskBannerObserver?.disconnect());
+
+// ตอนหด: สำเนาของแบนเนอร์ย่อตัวบินเข้ากระดิ่งใน header (AppHeader .notif-bell) แล้วกระดิ่งสั่น (bellPing)
+// ให้ผู้ใช้เห็นว่าคำเตือนไปอยู่ที่กระดิ่งด้วย แถบบนหน้ายังอยู่ สำเนาเป็นภาพอย่างเดียว ไม่มี role ไม่รับการแตะ
+// ไม่มีกระดิ่ง (SHOW_EXTRA_FEATURES ปิด) ก็แค่หด ลดการเคลื่อนไหว: ไม่บิน สั่นกระดิ่งอย่างเดียว (AppHeader ปิดการสั่นเอง)
+const FLY_TO_BELL_MS = 700;
+function flyRiskBannerToBell(el, headerPx) {
+  const bell = document.querySelector(".notif-bell");
+  if (!bell) return;
+  if (reduceMotion) { bellPing.count++; return; }
+  const from = el.getBoundingClientRect();
+  const to = bell.getBoundingClientRect();
+  const top = Math.max(from.top, headerPx);
+  const ghost = el.cloneNode(true);
+  ghost.removeAttribute("role");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.classList.remove("risk-banner-full");
+  ghost.querySelector(".risk-banner-icon")?.classList.remove("risk-banner-icon");
+  Object.assign(ghost.style, {
+    position: "fixed", left: `${from.left}px`, top: `${top}px`, width: `${from.width}px`, margin: "0",
+    zIndex: "1000", pointerEvents: "none", transformOrigin: "top right",
+    transition: `transform ${FLY_TO_BELL_MS}ms cubic-bezier(0.6, 0, 0.2, 1), opacity ${FLY_TO_BELL_MS}ms ease`,
+  });
+  document.body.appendChild(ghost);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const dx = to.left + to.width / 2 - from.right;
+    const dy = to.top + to.height / 2 - top;
+    ghost.style.transform = `translate(${dx}px, ${dy}px) scale(0.06)`;
+    ghost.style.opacity = "0.2";
+  }));
+  setTimeout(() => { ghost.remove(); bellPing.count++; }, FLY_TO_BELL_MS);
+}
+// เวลาเริ่มช่วงเสี่ยงแบบสั้นสำหรับแถบ: "ตอนนี้" หรือ "วันนี้/พรุ่งนี้ HH:MM น."
+const riskShortTime = computed(() => {
+  const a = riskAlert.value;
+  if (!a) return "";
+  if (a.now) return t("ตอนนี้");
+  return `${a.start_tomorrow ? t("พรุ่งนี้") : t("วันนี้")} ${clock(a.start_display_time)}`;
+});
 const improvingTrendMessage = computed(() => buildImprovingTrendMessage(trendPeriod.value, trendDay.value, trendAtRisk.value));
 
 // รายการ "ข้อควรทราบเรื่องคุณภาพข้อมูล" เรียงตามความสำคัญ: สถานีขัดข้อง > ใช้ค่าประมาณ >
@@ -606,7 +813,72 @@ const dataQualityIssues = computed(() => {
 const dataQualityPrimary = computed(() => dataQualityIssues.value[0] || null);
 const dataQualityExtra = computed(() => dataQualityIssues.value.slice(1));
 
-const markerPct = computed(() => scaleMarkerPct(current.value.pm25));
+// การ์ด PM2.5 ตอนนี้: ตัวเลขวิ่งจากค่าเดิมไปค่าใหม่ หมุดบนแถบวิ่งตามแล้วเด้งเลยเล็กน้อยก่อนหยุด
+// เริ่มตอนการ์ดแสดงเสร็จ (onContentEntered) และทุกครั้งที่ค่าเปลี่ยนตอนรีเฟรช 2 นาที
+// heroShownPm = ค่าที่กำลังแสดง (null = ยังไม่เริ่ม), heroMarkerPm = ตำแหน่งหมุด
+const HERO_COUNT_MS = 750;
+const reduceMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+const heroShownPm = ref(null);
+const heroMarkerPm = ref(0);
+let heroReady = false;
+let heroAnimFrame = 0;
+
+const currentPmNumber = computed(() => {
+  const n = Number(current.value.pm25);
+  return Number.isFinite(n) ? n : null;
+});
+
+function animateHeroTo(to) {
+  if (heroAnimFrame) cancelAnimationFrame(heroAnimFrame);
+  const from = heroShownPm.value ?? 0;
+  const fromMarker = heroMarkerPm.value;
+  if (reduceMotion || from === to) {
+    heroShownPm.value = to;
+    heroMarkerPm.value = to;
+    return;
+  }
+  const start = performance.now();
+  const step = (now) => {
+    const k = Math.min((now - start) / HERO_COUNT_MS, 1);
+    // ตัวเลขใช้ ease-out ธรรมดา (ตัวเลขเลยค่าจริงแล้วถอยกลับจะอ่านผิด) หมุดใช้ ease-out-back ให้เด้ง
+    const easeOut = 1 - (1 - k) ** 3;
+    const easeBack = 1 + 2.70158 * (k - 1) ** 3 + 1.70158 * (k - 1) ** 2;
+    heroShownPm.value = from + (to - from) * easeOut;
+    heroMarkerPm.value = fromMarker + (to - fromMarker) * easeBack;
+    heroAnimFrame = k < 1 ? requestAnimationFrame(step) : 0;
+  };
+  heroAnimFrame = requestAnimationFrame(step);
+}
+
+watch(currentPmNumber, (n) => {
+  if (heroReady && n != null) animateHeroTo(n);
+});
+
+// ตัวเลขที่แสดง ใช้จำนวนทศนิยมเท่าค่าจริง ค่าที่ไม่ใช่ตัวเลข (เช่น "-") แสดงตามเดิม
+const heroPmText = computed(() => {
+  if (currentPmNumber.value == null) return current.value.pm25;
+  const decimals = (String(current.value.pm25).split(".")[1] || "").length;
+  return (heroShownPm.value ?? 0).toFixed(decimals);
+});
+
+// เกณฑ์เตือนของกลุ่มผู้ใช้ = HIGH_POLLUTION_THRESHOLD + offset ใน app.py (effective_threshold_for)
+// ใช้ตัดสินว่าหน้าคนในป้ายระดับใส่หน้ากากหรือยัง
+const HIGH_POLLUTION_THRESHOLD = 37.5;
+const heroMaskOn = computed(() =>
+  currentPmNumber.value != null
+  && currentPmNumber.value > HIGH_POLLUTION_THRESHOLD + (riskScoreConfig.value?.risk_group_offset ?? 0)
+);
+
+// ช่องอากาศ: ปรอทสูงตามอุณหภูมิ (15-42°C) หยดน้ำเติมตามความชื้น เส้นลมไหลเร็วตามความเร็วลม
+const tempFill = computed(() => Math.min(Math.max(((currentWeather.value.temp_c ?? 15) - 15) / 27, 0), 1));
+const humidityFill = computed(() => Math.min(Math.max((currentWeather.value.humidity_pct ?? 0) / 100, 0), 1));
+const windStill = computed(() => (currentWeather.value.wind_speed_kmh ?? 0) < 0.5);
+const windFlowStyle = computed(() => {
+  const w = Math.min(currentWeather.value.wind_speed_kmh ?? 0, 40);
+  return { "--wind-dur": `${Math.max(0.4, 3.2 - (w / 40) * 2.8).toFixed(2)}s` };
+});
+
+const markerPct = computed(() => scaleMarkerPct(heroMarkerPm.value));
 // เลือกแถวจาก current.status ซึ่งรีเฟรชทุก 2 นาทีโดยไม่โหลด /api/forecast ใหม่ จึงรับทั้งตารางมา
 // null = ไม่มี advice_config ไม่ต้องแสดงการ์ด
 const adviceIds = computed(() => adviceConfig.value?.[current.value.status] ?? null);
@@ -637,6 +909,44 @@ const currentRiskAdvice = computed(() =>
 // ตำแหน่งช่องที่ active บนเกจ์ 5 ระดับ คะแนน 0/20/40/60/80/100 ตรงกับขอบของ PM25_LEVELS พอดี
 // เพราะ RISK_SCORE_BREAKPOINTS ใน app.py ตั้งไว้ตามขอบเดียวกัน
 const riskLevelIndex = computed(() => PM25_LEVELS.findIndex((l) => l.status === currentRiskScore.value.level));
+
+// หน้าปัดครึ่งวงกลมของคะแนนความเสี่ยง: 5 ช่องสีเท่ากัน (0-180 องศา) เพราะคะแนน 0/20/40/60/80/100 ตรงกับขอบระดับพอดี
+// เข็มหมุนจาก -90 องศา (คะแนน 0) ถึง +90 องศา (คะแนน 100) ด้วย transition แบบเด้ง
+const DIAL_CX = 150;
+const DIAL_CY = 150;
+const DIAL_R = 118;
+const DIAL_GAP_DEG = 1.5;
+function dialPoint(deg) {
+  const rad = ((deg - 180) * Math.PI) / 180;
+  return `${(DIAL_CX + Math.cos(rad) * DIAL_R).toFixed(1)} ${(DIAL_CY + Math.sin(rad) * DIAL_R).toFixed(1)}`;
+}
+const DIAL_ARCS = PM25_LEVELS.map((l, i) => ({
+  key: l.status,
+  cssVar: l.cssVar,
+  d: `M${dialPoint(i * 36 + DIAL_GAP_DEG)} A${DIAL_R} ${DIAL_R} 0 0 1 ${dialPoint((i + 1) * 36 - DIAL_GAP_DEG)}`,
+}));
+// เริ่มที่คะแนน 0 แล้วค่อยหมุนไปค่าจริงหลังแสดงผลครั้งแรก จะได้เห็นเข็มเหวี่ยง
+const dialArmed = ref(false);
+onMounted(() => requestAnimationFrame(() => requestAnimationFrame(() => { dialArmed.value = true; })));
+const dialAngle = computed(() => -90 + (dialArmed.value ? currentRiskScore.value.score ?? 0 : 0) * 1.8);
+// คะแนนกลางหน้าปัดนับจากค่าเดิมไปค่าใหม่ไปพร้อมเข็ม
+const shownRiskScore = ref(0);
+let riskScoreRaf = 0;
+watch([() => currentRiskScore.value.score, dialArmed], ([to, armed]) => {
+  cancelAnimationFrame(riskScoreRaf);
+  if (to == null) return;
+  if (!armed) return;
+  const from = shownRiskScore.value;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { shownRiskScore.value = to; return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 800);
+    shownRiskScore.value = Math.round(from + (to - from) * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) riskScoreRaf = requestAnimationFrame(step);
+  };
+  riskScoreRaf = requestAnimationFrame(step);
+}, { immediate: true });
+onUnmounted(() => cancelAnimationFrame(riskScoreRaf));
 
 // ระดับสูงสุดของ PM25_LEVELS (แดง) ชั่วโมงที่พยากรณ์ว่าถึงระดับนี้ไม่นำมาแนะนำ
 const WORST_RISK_LEVEL = PM25_LEVELS[PM25_LEVELS.length - 1].status;
@@ -757,10 +1067,31 @@ async function loadShapFactors(province, horizon) {
   }
 }
 
+// ไอคอนตามประเภทปัจจัย ให้แยกออกด้วยตาว่าเป็นเรื่องลม ไฟ จังหวัดข้างเคียง หรือค่าฝุ่นย้อนหลัง
+function shapFactorIcon(feature) {
+  if (feature === "wind_speed" || feature.startsWith("wind_dir")) return Wind;
+  if (feature.startsWith("fire_")) return Flame;
+  if (feature.startsWith("nb_") || feature.includes("neighbor")) return MapPin;
+  if (feature === "humidity") return Droplet;
+  if (feature === "precipitation") return CloudRain;
+  if (feature === "temp") return Thermometer;
+  if (feature === "pressure") return Gauge;
+  if (feature.includes("_std_")) return Activity;
+  return Clock; // lag / ค่าเฉลี่ยย้อนหลัง / พิกัด
+}
+
+// จุด 1-3 จุด เทียบกับปัจจัยที่มีผลมากสุดของชั่วโมงนี้ (ไม่ใช่เกณฑ์ตายตัว เพราะขนาด SHAP ต่างกันมากตามชั่วโมง)
+const SHAP_STRENGTH_LABEL = ["", "มีผลน้อย", "มีผลปานกลาง", "มีผลมาก"];
+
 const shapFactorsShown = computed(() => {
   const factors = shapResult.value?.factors;
   if (!factors) return [];
-  return shapExpanded.value ? factors : factors.slice(0, SHAP_LIST_COLLAPSED_N);
+  const maxAbs = Math.max(...factors.map((f) => Math.abs(f.shap_value)), 1e-9);
+  const list = shapExpanded.value ? factors : factors.slice(0, SHAP_LIST_COLLAPSED_N);
+  return list.map((f) => {
+    const ratio = Math.abs(f.shap_value) / maxAbs;
+    return { ...f, icon: shapFactorIcon(f.feature), strength: ratio > 0.66 ? 3 : ratio > 0.33 ? 2 : 1 };
+  });
 });
 
 watch(selectedPoint, (point) => {
@@ -786,6 +1117,9 @@ const trendInfo = computed(() => {
 
 async function loadForecast() {
   state.value = "loading";
+  heroReady = false;
+  riskBannerCompact.value = false;
+  riskBannerOpen.value = false;
   selectedIdx.value = null;
   dataQualityOpen.value = false;
   try {
@@ -830,6 +1164,8 @@ async function loadForecast() {
 // nextTick() จึงเร็วเกินไป (chartEl ยังเป็น null) ต้องรอ event "after-enter" ของ Transition แทน
 function onContentEntered() {
   if (state.value === "content") {
+    heroReady = true;
+    if (currentPmNumber.value != null) animateHeroTo(currentPmNumber.value);
     drawWeatherChart(hourlyTimeline.value);
     scrollToNow();
     handleRiskJump();
@@ -847,6 +1183,7 @@ watch(() => provinceState.selected, (provinceEn) => {
 
 // วาดกราฟใหม่เมื่อเลือกช่องอื่น ให้จุดที่เลือกขยายตาม
 watch(selectedIdx, () => drawWeatherChart(hourlyTimeline.value));
+watch(scrubbing, () => drawWeatherChart(hourlyTimeline.value));
 // เปลี่ยนภาษา: ป้ายบนแผนที่ (ชื่อจังหวัด ป๊อปอัป) และในกราฟ (ตอนนี้ ข้อมูลย้อนหลัง) สร้างเป็น DOM เอง
 // ไม่ได้ผ่าน template ของ Vue จึงไม่อัปเดตเอง ต้องวาดใหม่
 watch(() => localeState.locale, () => {
@@ -879,6 +1216,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   if (currentPm25IntervalId) clearInterval(currentPm25IntervalId);
+  if (heroAnimFrame) cancelAnimationFrame(heroAnimFrame);
 });
 
 defineExpose({ loadForecast });
@@ -895,6 +1233,92 @@ defineExpose({ loadForecast });
         </button>
       </div>
 
+      <!-- แบนเนอร์ (เตือนฝุ่น คุณภาพข้อมูล แนวโน้มดีขึ้น) อยู่นอก .layout เพื่อให้บนมือถือขึ้นก่อนแผนที่
+           บน PC วางเต็มแถวเหนือการ์ดค่าฝุ่นกับแผนที่ (ดู .wrap > .banners ใน media 960px)
+           แสดงเฉพาะตอนมีข้อมูลแล้ว ตอนโหลดหรือโหลดไม่สำเร็จไม่ขึ้น เพราะค่าที่ค้างอยู่เป็นของจังหวัดก่อนหน้า -->
+      <div v-if="state === 'content' && (riskAlertText || dataQualityPrimary || trendDirection === 'down')" class="banners">
+          <!-- คำเตือนฝุ่นสูง: สูงเกินไปสำหรับใคร ถึงเมื่อไหร่ และหมายเหตุข้อจำกัดของโมเดล (สิ่งที่ควรทำอยู่ในการ์ด
+               "คำแนะนำวันนี้" ไม่ใส่ซ้ำที่นี่) ไม่รวมกับ banner อื่น เพราะเป็นเรื่องความปลอดภัย
+               เปิดหน้ามาเห็นเต็มเสมอ พอผู้ใช้เลื่อนผ่านไปแล้ว (อ่านแล้ว) จึงหดเหลือแถบบรรทัดเดียว แตะเพื่อกางกลับได้
+               คำเตือนไม่หายไปไหน ดู riskBannerCompact -->
+          <div v-if="riskAlertText && !riskBannerCompact" :ref="watchRiskBanner" class="banner banner-warn risk-banner-full" role="alert">
+            <TriangleAlert :size="22" :stroke-width="2" class="risk-banner-icon" aria-hidden="true" />
+            <div>
+              <div class="banner-title">{{ riskAlertText.title }}</div>
+              <div class="banner-text">{{ riskAlertText.sub }}</div>
+              <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="jumpToLaterRisk">
+                {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+              </button>
+              <div class="banner-note">{{ t(RISK_ALERT_NOTE) }}</div>
+            </div>
+          </div>
+          <div v-else-if="riskAlertText" class="risk-compact" role="alert">
+            <button
+              type="button"
+              class="risk-strip"
+              :aria-expanded="riskBannerOpen"
+              aria-controls="risk-compact-detail"
+              @click="riskBannerOpen = !riskBannerOpen"
+            >
+              <TriangleAlert :size="18" :stroke-width="2.2" aria-hidden="true" />
+              <span class="risk-strip-text">{{ t('ระวังฝุ่น {time}', { time: riskShortTime }) }}</span>
+              <ChevronDown :size="18" :stroke-width="2.4" class="risk-strip-chev" aria-hidden="true" />
+            </button>
+            <div id="risk-compact-detail" class="risk-more" :class="{ open: riskBannerOpen }">
+              <div>
+                <div class="risk-more-in">
+                  <div class="banner-title">{{ riskAlertText.title }}</div>
+                  <div class="banner-text">{{ riskAlertText.sub }}</div>
+                  <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="jumpToLaterRisk">
+                    {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
+                  </button>
+                  <div class="banner-note">{{ t(RISK_ALERT_NOTE) }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- banner คุณภาพข้อมูล (สถานีขัดข้อง/ใช้ค่าประมาณ/ข้อมูลสำรอง/ชั่วโมงคงที่) รวมเป็นกล่องเดียว
+               แสดงรายการแรกที่เป็นจริงเป็นหลัก (เรียงตามความสำคัญใน dataQualityIssues) ที่เหลือพับไว้หลังปุ่มขยาย
+               role="alert" เฉพาะตอนรายการหลักคือสถานีขัดข้อง (severity alert) ไม่งั้นใช้ role="status" -->
+          <div
+            v-if="dataQualityPrimary"
+            class="banner dq-banner"
+            :class="dataQualityPrimary.severity === 'alert' ? 'banner-warn' : 'banner-info'"
+            :role="dataQualityPrimary.severity === 'alert' ? 'alert' : 'status'"
+          >
+            <component :is="dataQualityPrimary.icon" :size="22" :stroke-width="2" aria-hidden="true" />
+            <div class="dq-body">
+              <div class="banner-text">{{ dataQualityPrimary.text }}</div>
+              <template v-if="dataQualityExtra.length > 0">
+                <button
+                  type="button"
+                  class="dq-toggle"
+                  :aria-expanded="dataQualityOpen"
+                  @click="dataQualityOpen = !dataQualityOpen"
+                >
+                  <ChevronDown :size="14" :stroke-width="2.5" :class="{ 'dq-toggle-icon-open': dataQualityOpen }" />
+                  {{ dataQualityOpen ? t('ซ่อนรายละเอียด') : t('+{n} ข้อควรทราบ', { n: dataQualityExtra.length }) }}
+                </button>
+                <ul v-if="dataQualityOpen" class="dq-extra-list">
+                  <li v-for="issue in dataQualityExtra" :key="issue.key" class="dq-extra-item">
+                    <component :is="issue.icon" :size="18" :stroke-width="2" aria-hidden="true" />
+                    <span>{{ issue.text }}</span>
+                  </li>
+                </ul>
+              </template>
+            </div>
+          </div>
+
+          <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) แสดงได้แม้มีคำเตือนฝุ่นสูงหรือ banner คุณภาพข้อมูลอยู่ด้วย ไม่ขัดกัน
+               วางไว้ท้ายสุด ให้รายการจบด้วยข่าวดีเมื่อมี -->
+          <div v-if="trendDirection === 'down'" class="banner" :class="trendAtRisk ? 'banner-info' : 'banner-good'">
+            <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
+            <div class="banner-text">{{ improvingTrendMessage }}</div>
+          </div>
+
+        </div>
+
       <!-- ภาพรวมทั้งภาค โหลดและแสดงแยกจากการ์ดพยากรณ์ข้างล่าง มีแค่แผนที่กับ legend
            ปุ่ม "ดูภาพรวมทั้งภาค" ลอยอยู่บนแผนที่ -->
       <section class="card map-overview-card">
@@ -906,6 +1330,22 @@ defineExpose({ loadForecast });
           <div ref="mapEl" class="leaflet-container-el"></div>
           <div v-if="overviewState === 'loading'" class="map-loading-overlay">{{ t('กำลังโหลดข้อมูล...') }}</div>
           <button v-if="focusedProvince" type="button" class="map-back-btn map-back-btn-float" @click="clearProvinceFocus">{{ t('← ซูมออก') }}</button>
+          <Transition name="map-card">
+            <div v-if="focusCard" :key="focusCard.slug" class="map-focus-card" aria-live="polite">
+              <div class="mfc-now">
+                <div class="mfc-head">
+                  <span class="mfc-name">{{ focusCard.name }}</span>
+                  <span class="mfc-level" :class="statusClass(focusCard.status)">{{ t(focusCard.status) }}</span>
+                </div>
+                <span class="mfc-value">{{ focusCard.pm25 }}<span class="mfc-unit">µg/m³</span></span>
+              </div>
+              <div v-if="focusCard.peak != null" class="mfc-peak">
+                <span class="mfc-peak-label">{{ t('สูงสุดใน 24 ชม.') }}</span>
+                <span class="mfc-peak-value"><span class="mfc-dot" :style="{ background: focusCard.peakColor }"></span>{{ focusCard.peak }}</span>
+                <span class="mfc-peak-time">{{ focusCard.peakTime }}</span>
+              </div>
+            </div>
+          </Transition>
         </div>
         <div class="legend-mini">
           <span class="legend-chip"><span class="dot" style="background: var(--excellent)"></span>{{ t('ดีมาก') }}</span>
@@ -955,74 +1395,20 @@ defineExpose({ loadForecast });
 
       <!-- Content -->
       <div v-else key="content" class="layout">
-        <div v-if="riskAlertText || dataQualityPrimary || trendDirection === 'down'" class="banners">
-          <!-- คำเตือนฝุ่นสูง: สูงเกินไปสำหรับใคร ถึงเมื่อไหร่ และหมายเหตุข้อจำกัดของโมเดล (สิ่งที่ควรทำอยู่ในการ์ด
-               "คำแนะนำวันนี้" ไม่ใส่ซ้ำที่นี่) เต็มเสมอ ไม่พับ ไม่รวมกับ banner อื่น เพราะเป็นเรื่องความปลอดภัย -->
-          <div v-if="riskAlertText" class="banner banner-warn" role="alert">
-            <TriangleAlert :size="22" :stroke-width="2" aria-hidden="true" />
-            <div>
-              <div class="banner-title">{{ riskAlertText.title }}</div>
-              <div class="banner-text">{{ riskAlertText.sub }}</div>
-              <button v-if="riskAlertText.laterCount" type="button" class="risk-later-link" @click="jumpToLaterRisk">
-                {{ t('ดูช่วงเสี่ยงอีก {n} ช่วง', { n: riskAlertText.laterCount }) }} ›
-              </button>
-              <div class="banner-note">{{ t(RISK_ALERT_NOTE) }}</div>
-            </div>
-          </div>
-
-          <!-- banner คุณภาพข้อมูล (สถานีขัดข้อง/ใช้ค่าประมาณ/ข้อมูลสำรอง/ชั่วโมงคงที่) รวมเป็นกล่องเดียว
-               แสดงรายการแรกที่เป็นจริงเป็นหลัก (เรียงตามความสำคัญใน dataQualityIssues) ที่เหลือพับไว้หลังปุ่มขยาย
-               role="alert" เฉพาะตอนรายการหลักคือสถานีขัดข้อง (severity alert) ไม่งั้นใช้ role="status" -->
-          <div
-            v-if="dataQualityPrimary"
-            class="banner dq-banner"
-            :class="dataQualityPrimary.severity === 'alert' ? 'banner-warn' : 'banner-info'"
-            :role="dataQualityPrimary.severity === 'alert' ? 'alert' : 'status'"
-          >
-            <component :is="dataQualityPrimary.icon" :size="22" :stroke-width="2" aria-hidden="true" />
-            <div class="dq-body">
-              <div class="banner-text">{{ dataQualityPrimary.text }}</div>
-              <template v-if="dataQualityExtra.length > 0">
-                <button
-                  type="button"
-                  class="dq-toggle"
-                  :aria-expanded="dataQualityOpen"
-                  @click="dataQualityOpen = !dataQualityOpen"
-                >
-                  <ChevronDown :size="14" :stroke-width="2.5" :class="{ 'dq-toggle-icon-open': dataQualityOpen }" />
-                  {{ dataQualityOpen ? t('ซ่อนรายละเอียด') : t('+{n} ข้อควรทราบ', { n: dataQualityExtra.length }) }}
-                </button>
-                <ul v-if="dataQualityOpen" class="dq-extra-list">
-                  <li v-for="issue in dataQualityExtra" :key="issue.key" class="dq-extra-item">
-                    <component :is="issue.icon" :size="18" :stroke-width="2" aria-hidden="true" />
-                    <span>{{ issue.text }}</span>
-                  </li>
-                </ul>
-              </template>
-            </div>
-          </div>
-
-          <!-- แนวโน้มฝุ่นจะดีขึ้น (ข่าวดี) แสดงได้แม้มีคำเตือนฝุ่นสูงหรือ banner คุณภาพข้อมูลอยู่ด้วย ไม่ขัดกัน
-               วางไว้ท้ายสุด ให้รายการจบด้วยข่าวดีเมื่อมี -->
-          <div v-if="trendDirection === 'down'" class="banner" :class="trendAtRisk ? 'banner-info' : 'banner-good'">
-            <Sparkles :size="22" :stroke-width="2" aria-hidden="true" />
-            <div class="banner-text">{{ improvingTrendMessage }}</div>
-          </div>
-
-        </div>
-
           <!-- การ์ดหลัก: ค่า PM2.5 ตอนนี้ -->
           <section class="hero" :aria-label="t('PM2.5 ตอนนี้')">
+            <HeroDustField :pm25="currentPmNumber ?? 0" :wind-kmh="currentWeather.wind_speed_kmh ?? 0" />
             <div class="hero-head">
               <span class="hero-label">{{ t('PM2.5 ตอนนี้') }}<span v-if="dataQuality.input_imputed" class="estimate-tag">{{ t('ค่าประมาณ') }}</span></span>
               <span v-if="SHOW_UPDATED_LABEL && updatedLabel" class="hero-updated">{{ t('อัปเดต {time}', { time: updatedLabel }) }}</span>
             </div>
             <div class="pm-value-row">
-              <span class="pm-value">{{ current.pm25 }}</span>
+              <span class="visually-hidden">{{ current.pm25 }}</span>
+              <span class="pm-value" aria-hidden="true">{{ heroPmText }}</span>
               <span class="pm-unit">µg/m³</span>
             </div>
             <div class="level-chip" :class="statusClass(current.status)">
-              <component :is="moodIconFor(current.status)" :size="28" :stroke-width="2" class="level-icon" />
+              <HeroMoodFace :pm25="heroShownPm ?? 0" :mask-on="heroMaskOn" :size="30" class="level-icon" />
               <span class="level-text">{{ t(current.status) }}</span>
             </div>
             <div class="scale" aria-hidden="true">
@@ -1041,17 +1427,29 @@ defineExpose({ loadForecast });
 
             <div v-if="currentWeather.temp_c != null" class="stat-tiles">
               <div class="stat-tile">
-                <ThermometerSun :size="20" :stroke-width="2" aria-hidden="true" />
+                <svg class="tile-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <clipPath id="hero-therm-clip"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" /></clipPath>
+                  <rect class="tile-fill" x="8" :y="(20 - tempFill * 16).toFixed(1)" width="8" :height="(4 + tempFill * 16).toFixed(1)" fill="var(--unhealthy)" stroke="none" clip-path="url(#hero-therm-clip)" />
+                  <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z" />
+                </svg>
                 <div class="stat-tile-value">{{ currentWeather.temp_c }}°C</div>
                 <div class="stat-tile-label">{{ t('อุณหภูมิ') }}</div>
               </div>
               <div class="stat-tile">
-                <Droplets :size="20" :stroke-width="2" aria-hidden="true" />
+                <svg class="tile-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <clipPath id="hero-drop-clip"><path d="M12 2.7C12 2.7 5 10 5 14.5a7 7 0 0 0 14 0C19 10 12 2.7 12 2.7Z" /></clipPath>
+                  <rect class="tile-fill" x="4" :y="(21 - humidityFill * 18).toFixed(1)" width="16" :height="(3 + humidityFill * 18).toFixed(1)" fill="var(--excellent)" stroke="none" clip-path="url(#hero-drop-clip)" />
+                  <path d="M12 2.7C12 2.7 5 10 5 14.5a7 7 0 0 0 14 0C19 10 12 2.7 12 2.7Z" />
+                </svg>
                 <div class="stat-tile-value">{{ currentWeather.humidity_pct }}%</div>
                 <div class="stat-tile-label">{{ t('ความชื้น') }}</div>
               </div>
               <div class="stat-tile">
-                <Wind :size="20" :stroke-width="2" aria-hidden="true" />
+                <svg class="tile-icon wind-icon" :class="{ still: windStill }" :style="windFlowStyle" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path class="wind-line" d="M2 8h9a2 2 0 1 0-1.2-3.6" />
+                  <path class="wind-line wind-line-2" d="M2 12h17.5a2.5 2.5 0 1 0-2-4" />
+                  <path class="wind-line wind-line-3" d="M2 16h12a2 2 0 1 1-1.2 3.6" />
+                </svg>
                 <div class="stat-tile-value">{{ currentWeather.wind_speed_kmh }} {{ t('กม./ชม.') }}</div>
                 <div class="stat-tile-label">{{ t('ลม') }}</div>
               </div>
@@ -1171,14 +1569,36 @@ defineExpose({ loadForecast });
                     @click="selectedIdx = selectedIdx === i ? null : i"
                   >
                     <span class="hour-card-time">{{ point.is_now ? t("ตอนนี้") : point.time }}</span>
-                    <component :is="weatherIconFor(point.weather_code)" :size="20" :stroke-width="1.8" class="hour-card-icon" />
+                    <component
+                      :is="weatherIconFor(point.weather_code)"
+                      :size="20"
+                      :stroke-width="1.8"
+                      class="hour-card-icon"
+                      :class="weatherMotionClass(point)"
+                      :style="{ animationDelay: `${-(i % 5) * 0.7}s` }"
+                    />
                     <span class="hour-card-pm25">{{ point.pm25 ?? "-" }}</span>
                     <span v-if="i === lowestIdx" class="hour-card-lowest-tag">{{ t('ต่ำสุด') }}</span>
                     <span v-if="riskIdxSet.has(i)" class="hour-card-risk-tag">{{ t('เสี่ยง') }}</span>
                     <span v-if="i === tomorrowStartIdx" class="hour-card-day-tag">{{ t('พรุ่งนี้') }}</span>
                   </button>
                 </div>
-                <svg ref="chartEl" class="weather-chart-svg"></svg>
+                <svg
+                  ref="chartEl"
+                  class="weather-chart-svg"
+                  @pointermove="onChartMouseMove"
+                  @mouseleave="stopScrub"
+                  @touchstart.passive="onChartTouchStart"
+                  @touchmove="onChartTouchMove"
+                  @touchend="stopScrub"
+                  @touchcancel="stopScrub"
+                  @click="onChartClick"
+                ></svg>
+                <div v-if="scrubBubble" class="scrub-bubble" :class="{ flip: scrubBubble.flip }" :style="{ left: scrubBubble.left + 'px' }" aria-hidden="true">
+                  <span class="scrub-time">{{ scrubBubble.time }}<span v-if="scrubBubble.kind" class="scrub-kind">{{ scrubBubble.kind }}</span></span>
+                  <span class="scrub-value"><span class="scrub-dot" :style="{ background: scrubBubble.levelColor }"></span>{{ scrubBubble.pm25 }}<span class="scrub-unit">µg/m³</span></span>
+                  <span class="scrub-meta">{{ scrubBubble.level }}<template v-if="scrubBubble.temp != null">, {{ scrubBubble.temp }}°C</template></span>
+                </div>
               </div>
             </div>
             <div class="chart-foot">
@@ -1216,46 +1636,68 @@ defineExpose({ loadForecast });
                     <template v-if="trendInfo.kind !== 'flat'">{{ t('({diff} µg/m³ จากตอนนี้)', { diff: (trendInfo.diff > 0 ? "+" : "") + trendInfo.diff.toFixed(1) }) }}</template>
                   </span>
                 </div>
-                <div v-if="selectedPoint.is_forecast && !selectedPoint.is_gap_fill" class="shap-block">
+                <div
+                  v-if="selectedPoint.is_forecast && !selectedPoint.is_gap_fill"
+                  class="shap-block"
+                  :class="{ 'shap-open': shapPanelOpen }"
+                >
                   <button
                     type="button"
                     class="shap-toggle shap-reveal-btn"
                     :aria-expanded="shapPanelOpen"
+                    aria-controls="shap-panel"
                     @click="shapPanelOpen = !shapPanelOpen"
                   >
                     <ChevronDown :size="14" :stroke-width="2.5" :class="{ 'shap-reveal-icon-open': shapPanelOpen }" />
                     {{ shapPanelOpen ? t("ซ่อนปัจจัยที่มีผล") : t("ดูปัจจัยที่มีผลต่อค่าพยากรณ์นี้") }}
                   </button>
-                  <template v-if="shapPanelOpen">
-                    <div v-if="shapLoading" class="shap-loading">{{ t('กำลังวิเคราะห์ปัจจัย...') }}</div>
-                    <div v-else-if="shapResult?.model_used === 'naive_fallback'" class="shap-loading">
-                      {{ t('ชั่วโมงนี้ใช้ค่าคงที่ล่าสุดแทนการพยากรณ์ จึงไม่มีปัจจัยให้วิเคราะห์') }}
+                  <!-- แผงอยู่ใน DOM ตลอดเพื่อให้กาง/หุบแบบเลื่อนนุ่มได้ ตอนหุบใช้ inert กันโฟกัสและโปรแกรมอ่านหน้าจอ -->
+                  <div id="shap-panel" class="shap-panel" :inert="shapPanelOpen ? null : true">
+                    <div class="shap-panel-inner">
+                      <div v-if="shapLoading" class="shap-loading">{{ t('กำลังวิเคราะห์ปัจจัย...') }}</div>
+                      <div v-else-if="shapResult?.model_used === 'naive_fallback'" class="shap-loading">
+                        {{ t('ชั่วโมงนี้ใช้ค่าคงที่ล่าสุดแทนการพยากรณ์ จึงไม่มีปัจจัยให้วิเคราะห์') }}
+                      </div>
+                      <template v-else-if="shapResult?.factors?.length">
+                        <div class="shap-label">{{ t('ปัจจัยที่มีอิทธิพลต่อค่าพยากรณ์นี้มากที่สุด') }}</div>
+                        <ul class="shap-list">
+                          <li
+                            v-for="(f, i) in shapFactorsShown"
+                            :key="f.feature"
+                            class="shap-item"
+                            :class="f.direction === 'up' ? 'shap-dir-up' : 'shap-dir-down'"
+                            :style="{ '--i': i }"
+                          >
+                            <span class="shap-badge" aria-hidden="true">
+                              <component :is="f.icon" :size="17" :stroke-width="2" />
+                              <span class="shap-badge-dir">
+                                <component :is="f.direction === 'up' ? ArrowUp : ArrowDown" :size="10" :stroke-width="3" />
+                              </span>
+                            </span>
+                            <span class="shap-item-name">{{ f.narrative_th }}</span>
+                            <span class="shap-item-side">
+                              <span
+                                class="shap-pips"
+                                role="img"
+                                :aria-label="`${f.direction === 'up' ? t('ดันค่าฝุ่นขึ้น') : t('ช่วยให้ค่าฝุ่นลดลง')} ${t(SHAP_STRENGTH_LABEL[f.strength])}`"
+                              >
+                                <i v-for="k in 3" :key="k" :class="{ on: k <= f.strength }"></i>
+                              </span>
+                              <span class="shap-item-val">{{ f.shap_value > 0 ? "+" : "" }}{{ f.shap_value.toFixed(2) }} µg/m³</span>
+                            </span>
+                          </li>
+                        </ul>
+                        <button
+                          v-if="shapResult.factors.length > SHAP_LIST_COLLAPSED_N"
+                          type="button"
+                          class="shap-toggle"
+                          @click="shapExpanded = !shapExpanded"
+                        >
+                          {{ shapExpanded ? t("แสดงน้อยลง") : t("ดูเพิ่มเติม ({n})", { n: shapResult.factors.length - SHAP_LIST_COLLAPSED_N }) }}
+                        </button>
+                      </template>
                     </div>
-                    <template v-else-if="shapResult?.factors?.length">
-                      <div class="shap-label">{{ t('ปัจจัยที่มีอิทธิพลต่อค่าพยากรณ์นี้มากที่สุด') }}</div>
-                      <ul class="shap-list">
-                        <li v-for="f in shapFactorsShown" :key="f.feature" class="shap-item">
-                          <component
-                            :is="f.direction === 'up' ? TrendingUp : TrendingDown"
-                            :size="14" :stroke-width="2.5"
-                            :class="f.direction === 'up' ? 'shap-up' : 'shap-down'"
-                          />
-                          <span class="shap-item-name">{{ f.narrative_th }}</span>
-                          <span class="shap-item-val" :class="f.direction === 'up' ? 'shap-up' : 'shap-down'">
-                            {{ f.shap_value > 0 ? "+" : "" }}{{ f.shap_value.toFixed(2) }} µg/m³
-                          </span>
-                        </li>
-                      </ul>
-                      <button
-                        v-if="shapResult.factors.length > SHAP_LIST_COLLAPSED_N"
-                        type="button"
-                        class="shap-toggle"
-                        @click="shapExpanded = !shapExpanded"
-                      >
-                        {{ shapExpanded ? t("แสดงน้อยลง") : t("ดูเพิ่มเติม ({n})", { n: shapResult.factors.length - SHAP_LIST_COLLAPSED_N }) }}
-                      </button>
-                    </template>
-                  </template>
+                  </div>
                 </div>
               </template>
               <div v-else class="bar-detail-empty">{{ t('แตะชั่วโมงที่ต้องการ เพื่อดูรายละเอียด') }}</div>
@@ -1274,36 +1716,47 @@ defineExpose({ loadForecast });
                 class="segmented-btn"
                 :class="{ active: riskScoreState.activity === level }"
                 :aria-pressed="riskScoreState.activity === level"
-                @click="setActivity(level)"
+                @click="pickActivity(level)"
               >
-                <component :is="activityIconFor(level)" :size="20" :stroke-width="2" aria-hidden="true" />
+                <component
+                  :is="activityIconFor(level)"
+                  :size="20"
+                  :stroke-width="2"
+                  aria-hidden="true"
+                  :class="{ 'activity-icon-pop': activityIconPop === level }"
+                  @animationend="activityIconPop = null"
+                />
                 <span class="segmented-label">{{ t(level) }}</span>
                 <span class="segmented-examples">
                   <span v-for="ex in ACTIVITY_EXAMPLES[level]" :key="ex">● {{ t(ex) }}</span>
                 </span>
               </button>
             </div>
-            <div class="level-chip-lg" :class="statusClass(currentRiskScore.level)">
-              <span class="level-icon-badge">
-                <component :is="moodIconFor(currentRiskScore.level)" :size="24" :stroke-width="2" class="level-icon-lg" />
-              </span>
-              <div>
-                <div class="level-name-lg">{{ t(currentRiskScore.level) || "-" }}</div>
-                <div class="level-score-sm">{{ t('{score} จาก 100 คะแนน', { score: currentRiskScore.score ?? "-" }) }}</div>
-              </div>
+            <div
+              class="risk-dial"
+              role="img"
+              :aria-label="`${t(currentRiskScore.level) || '-'} ${t('{score} จาก 100 คะแนน', { score: currentRiskScore.score ?? '-' })}`"
+            >
+              <svg viewBox="0 0 300 166" aria-hidden="true">
+                <path
+                  v-for="(a, i) in DIAL_ARCS"
+                  :key="a.key"
+                  :d="a.d"
+                  class="risk-dial-arc"
+                  :class="{ active: i === riskLevelIndex }"
+                  :stroke="`var(${a.cssVar})`"
+                />
+                <g class="risk-dial-needle" :style="{ transform: `rotate(${dialAngle}deg)` }">
+                  <path d="M150 150 L146 60 L150 44 L154 60 Z" />
+                  <circle cx="150" cy="150" r="10" />
+                </g>
+              </svg>
+              <div class="risk-dial-ends"><span>{{ t('ปลอดภัย') }}</span><span>{{ t('เสี่ยงสูง') }}</span></div>
+              <div class="risk-dial-score">{{ currentRiskScore.score == null ? "-" : shownRiskScore }}</div>
+              <div class="risk-dial-sub">{{ t('จาก 100 คะแนน') }}</div>
+              <div class="risk-dial-level" :class="statusClass(currentRiskScore.level)">{{ t(currentRiskScore.level) || "-" }}</div>
             </div>
-            <div class="gauge-track" aria-hidden="true">
-              <span
-                v-for="(l, i) in PM25_LEVELS"
-                :key="l.status"
-                class="gauge-seg"
-                :class="{ 'gauge-seg-active': i === riskLevelIndex }"
-                :style="{ background: `var(${l.cssVar})` }"
-              ></span>
-              <span class="gauge-marker" :style="{ left: (currentRiskScore.score ?? 0) + '%' }"></span>
-            </div>
-            <div class="gauge-ends"><span>{{ t('ปลอดภัย') }}</span><span>{{ t('เสี่ยงสูง') }}</span></div>
-            <p class="risk-advice">{{ currentRiskAdvice }}</p>
+            <p class="risk-advice risk-advice-center">{{ currentRiskAdvice }}</p>
             <template v-if="noSafeActivityTime">
               <div class="risk-sublabel">{{ t('ช่วงเวลาที่เหมาะกับกิจกรรมนี้มากที่สุด') }}</div>
               <p class="risk-advice no-safe-time">
@@ -1416,6 +1869,8 @@ defineExpose({ loadForecast });
 .stack { display: flex; flex-direction: column; gap: 16px; }
 .layout { display: flex; flex-direction: column; gap: 16px; }
 .banners, .notes-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* มือถือ: .wrap ไม่ใช่ grid ระยะห่างก่อนแผนที่จึงใช้ margin (บน PC ใช้ gap ของ grid) */
+.banners { margin-bottom: 16px; }
 
 /* PC: แถวบนเป็นคำเตือน แถวถัดมาค่าฝุ่นตอนนี้ (ซ้าย) คู่แผนที่ (ขวา) แล้วพยากรณ์รายชั่วโมงเต็มแถว
    แถวล่างคำแนะนำกับสรุปวันนี้ (ซ้าย) คู่ความเสี่ยงตามกิจกรรม (ขวา) มือถือยังเรียงเป็นคอลัมน์เดียวตามลำดับใน template
@@ -1441,14 +1896,10 @@ defineExpose({ loadForecast });
   .chart-card { grid-column: 1 / -1; grid-row: 2; }
   .notes-col { grid-column: 1; grid-row: 3; }
   .activity-card { grid-column: 2; grid-row: 3; }
-  /* มี banner: banner เต็มแถวบน ที่เหลือเลื่อนลงหนึ่งแถว */
-  .layout:has(> .banners) { grid-row: 2 / span 4; }
-  .banners { grid-column: 1 / -1; grid-row: 1; }
-  .layout:has(> .banners) > .hero { grid-row: 2; }
-  .layout:has(> .banners) > .chart-card { grid-row: 3; }
-  .layout:has(> .banners) > .notes-col,
-  .layout:has(> .banners) > .activity-card { grid-row: 4; }
-  .wrap:has(> .layout > .banners) .map-overview-card { grid-row: 3; }
+  /* มี banner: banner เต็มแถวที่ 2 การ์ดค่าฝุ่น แผนที่ และที่เหลือเลื่อนลงหนึ่งแถว */
+  .wrap > .banners { grid-column: 1 / -1; grid-row: 2; margin-bottom: 0; }
+  .wrap:has(> .banners) > .layout { grid-row: 3 / span 3; }
+  .wrap:has(> .banners) > .map-overview-card { grid-row: 3; }
   /* ตอนโหลดหรือโหลดไม่สำเร็จ ให้อยู่คอลัมน์ซ้าย แผนที่อยู่แถวบนสุดทางขวา */
   .wrap > .stack, .wrap > .error-box { grid-column: 1; grid-row: 2 / span 4; }
   .wrap:has(> .stack) .map-overview-card,
@@ -1471,6 +1922,47 @@ defineExpose({ loadForecast });
 .banner-title { font-weight: 600; font-size: 0.95rem; line-height: 1.4; }
 .banner-text { font-size: 0.9rem; }
 .banner-note { margin-top: 4px; font-size: 0.78rem; opacity: 0.8; }
+/* แบนเนอร์เตือนฝุ่นตอนขึ้นมา: เลื่อนลงจากด้านบนพร้อมจางเข้า แล้วไอคอนสั่นสั้นๆ ครั้งเดียวให้สะดุดตา
+   หน่วงไว้ให้การ์ดทั้งหน้าจางเข้าเสร็จก่อน (.fade-enter-active) ไม่งั้นสองแอนิเมชันซ้อนกันจนมองไม่ออก */
+.risk-banner-full { animation: risk-banner-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.15s both; }
+.risk-banner-icon { transform-origin: 50% 80%; animation: risk-icon-shake 0.6s ease-in-out 0.6s both; }
+@keyframes risk-banner-in {
+  from { opacity: 0; transform: translateY(-12px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes risk-icon-shake {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(-14deg); }
+  40% { transform: rotate(12deg); }
+  60% { transform: rotate(-8deg); }
+  80% { transform: rotate(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .risk-banner-full, .risk-banner-icon { animation: none; }
+}
+/* แบนเนอร์เตือนฝุ่นแบบหด (riskBannerCompact): แถบบรรทัดเดียว แตะแล้วกางรายละเอียดเดิมทั้งหมด */
+.risk-compact {
+  border-radius: 14px; border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink);
+  animation: risk-compact-in 0.3s ease;
+}
+@keyframes risk-compact-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.risk-strip {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 14px;
+  border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.9rem; font-weight: 600;
+  text-align: left; cursor: pointer; border-radius: 14px;
+}
+.risk-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.risk-strip-text { flex: 1; min-width: 0; }
+.risk-strip-chev { flex-shrink: 0; transition: transform 0.25s ease; }
+.risk-strip[aria-expanded="true"] .risk-strip-chev { transform: rotate(180deg); }
+.risk-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s ease; }
+.risk-more > div { min-height: 0; overflow: hidden; }
+.risk-more.open { grid-template-rows: 1fr; }
+.risk-more-in { padding: 0 14px 12px 40px; line-height: 1.55; }
+@media (prefers-reduced-motion: reduce) {
+  .risk-compact { animation: none; }
+  .risk-strip-chev, .risk-more { transition: none; }
+}
 .dq-banner { align-items: flex-start; }
 .dq-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .dq-toggle {
@@ -1498,6 +1990,9 @@ defineExpose({ loadForecast });
 
 /* hero */
 .hero {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   background: var(--hero-bg);
   color: var(--hero-ink);
   border-radius: 32px;
@@ -1507,6 +2002,8 @@ defineExpose({ loadForecast });
   gap: 16px;
   transition: background 0.4s ease, color 0.4s ease;
 }
+/* เนื้อหาการ์ดอยู่เหนือจุดฝุ่น (HeroDustField z-index 0) */
+.hero > :not(.dust-field) { position: relative; z-index: 1; }
 .hero-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.9rem; }
 .hero-label { font-weight: 600; color: var(--ink); }
 .hero-updated { color: var(--muted); }
@@ -1518,12 +2015,22 @@ defineExpose({ loadForecast });
   font-size: 0.75rem;
   font-weight: 600;
 }
+/* ค่าจริงสำหรับโปรแกรมอ่านหน้าจอ ตัวเลขที่เห็นวิ่งทีละเฟรมจึงซ่อนจากโปรแกรมอ่านหน้าจอ */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .pm-value-row { display: flex; align-items: flex-end; gap: 8px; line-height: 1; }
 .pm-value {
   font-family: var(--font-display);
   font-weight: 600;
   font-size: 6rem;
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 .pm-unit { font-size: 1rem; padding-bottom: 14px; opacity: 0.85; }
 .level-chip {
@@ -1556,7 +2063,6 @@ defineExpose({ loadForecast });
   border-radius: 50%;
   background: var(--card);
   border: 3px solid var(--hero-ink);
-  transition: left 0.5s ease;
 }
 .scale-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
 
@@ -1572,7 +2078,15 @@ defineExpose({ loadForecast });
   background: var(--chip-bg);
   color: var(--ink);
 }
-.stat-tile-value { font-size: 1.1rem; font-weight: 600; color: var(--ink); }
+.stat-tile-value { font-size: 1.1rem; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tile-icon { display: block; }
+.tile-fill { transition: y 0.6s ease, height 0.6s ease; }
+/* เส้นลมเป็นขีดที่ไหลไปทางขวา ความเร็วจาก --wind-dur (windFlowStyle) ลมนิ่งไม่ไหล */
+.wind-line { stroke-dasharray: 14 6; animation: wind-flow var(--wind-dur, 2s) linear infinite; }
+.wind-line-2 { animation-delay: -0.4s; }
+.wind-line-3 { animation-delay: -0.8s; }
+.wind-icon.still .wind-line { animation: none; }
+@keyframes wind-flow { to { stroke-dashoffset: -40; } }
 .stat-tile-label { font-size: 0.75rem; color: var(--muted); }
 
 /* การ์ดทั่วไป */
@@ -1685,7 +2199,29 @@ defineExpose({ loadForecast });
 .lowest-info-btn:focus-visible ~ .lowest-chip-tip, .lowest-chip-tip.open { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) { .lowest-chip-tip { transition: none; } }
 
-.weather-chart-svg { display: block; margin-top: 4px; }
+.weather-chart-svg { display: block; margin-top: 4px; cursor: crosshair; -webkit-touch-callout: none; user-select: none; }
+/* ป้ายลอยตอนลากดูค่า อยู่ในพื้นที่กราฟ ข้างเส้นตั้งของชั่วโมงที่เลือก */
+.scrub-bubble {
+  position: absolute; bottom: 44px; transform: translateX(10px); z-index: 2; pointer-events: none;
+  display: flex; flex-direction: column; gap: 1px; padding: 7px 11px; border-radius: 12px;
+  background: var(--ink); color: var(--card); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  font-size: 0.75rem; line-height: 1.3; white-space: nowrap;
+}
+.scrub-bubble.flip { transform: translateX(calc(-100% - 10px)); }
+.scrub-time { font-weight: 600; }
+.scrub-kind { margin-left: 6px; opacity: 0.7; font-weight: 500; }
+.scrub-value { display: flex; align-items: center; gap: 5px; font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.scrub-unit { font-size: 0.7rem; font-weight: 500; opacity: 0.75; }
+.scrub-dot { width: 8px; height: 8px; border-radius: 50%; }
+.scrub-meta { opacity: 0.8; }
+/* ไอคอนอากาศ: พระอาทิตย์หมุนช้าๆ เมฆลอยซ้ายขวา ฝนเด้งขึ้นลง */
+.wx-spin { animation: wx-spin 18s linear infinite; }
+.wx-drift { animation: wx-drift 4s ease-in-out infinite; }
+.wx-bob { animation: wx-bob 1.6s ease-in-out infinite; }
+@keyframes wx-spin { to { transform: rotate(360deg); } }
+@keyframes wx-drift { 0%, 100% { transform: translateX(-1.5px); } 50% { transform: translateX(1.5px); } }
+@keyframes wx-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.5px); } }
+@media (prefers-reduced-motion: reduce) { .wx-spin, .wx-drift, .wx-bob { animation: none; } }
 .weather-chart-svg :deep(.axis-label) { font-size: 9px; fill: var(--muted); }
 .weather-chart-svg :deep(.now-line) { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 3 3; opacity: 0.55; }
 .weather-chart-svg :deep(.thr-grid-line) { stroke: var(--w-pm25); stroke-width: 1; opacity: 0.25; stroke-dasharray: 2 3; }
@@ -1734,13 +2270,69 @@ defineExpose({ loadForecast });
 .shap-block { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .shap-loading { font-size: 0.82rem; color: var(--muted); }
 .shap-label { font-size: 0.72rem; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
-.shap-up { color: var(--bad); flex-shrink: 0; }
-.shap-down { color: var(--good); flex-shrink: 0; }
 
-.shap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-.shap-item { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
-.shap-item-name { flex: 1; min-width: 0; }
-.shap-item-val { font-size: 0.78rem; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+/* กาง/หุบแบบเลื่อน: grid-template-rows 0fr -> 1fr สูงตามเนื้อหาจริงโดยไม่ต้องรู้ความสูงล่วงหน้า */
+.shap-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.shap-open .shap-panel { grid-template-rows: 1fr; }
+.shap-panel-inner { overflow: hidden; min-height: 0; }
+.shap-open .shap-panel-inner { padding: 10px 0 4px; }
+
+.shap-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.shap-item {
+  --dir: var(--bad);
+  --dir-text: var(--bad);
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+.shap-item.shap-dir-down { --dir: var(--good); --dir-text: var(--lowest); }
+.shap-open .shap-item {
+  animation: shap-row-in 0.34s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i, 0) * 55ms + 80ms);
+}
+@keyframes shap-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.shap-badge {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--dir) 15%, var(--card));
+  color: var(--dir-text);
+}
+.shap-badge-dir {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  color: var(--dir-text);
+  box-shadow: 0 0 0 1.5px var(--line);
+}
+.shap-item-name { min-width: 0; line-height: 1.4; }
+.shap-item-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.shap-pips { display: flex; gap: 3px; }
+.shap-pips i { width: 7px; height: 7px; border-radius: 50%; background: var(--track); }
+.shap-pips i.on { background: var(--dir); }
+.shap-item-val { font-size: 0.68rem; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) {
+  .shap-panel { transition: none; }
+  .shap-open .shap-item { animation: none; }
+}
 .shap-toggle {
   margin-top: 8px;
   padding: 0;
@@ -1753,7 +2345,7 @@ defineExpose({ loadForecast });
   cursor: pointer;
 }
 .shap-reveal-btn { display: flex; align-items: center; gap: 4px; margin-top: 0; }
-.shap-reveal-btn :deep(svg) { transition: transform 0.15s ease; }
+.shap-reveal-btn :deep(svg) { transition: transform 0.2s ease; }
 .shap-reveal-btn :deep(.shap-reveal-icon-open) { transform: rotate(180deg); }
 .shap-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -1783,6 +2375,9 @@ defineExpose({ loadForecast });
   cursor: pointer;
 }
 .segmented-btn.active { background: var(--ink); color: var(--card); }
+.activity-icon-pop { animation: activity-icon-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes activity-icon-pop { 40% { transform: scale(1.3) rotate(-8deg); } }
+@media (prefers-reduced-motion: reduce) { .activity-icon-pop { animation: none; } }
 .segmented-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .segmented-label { font-size: 0.92rem; font-weight: 600; }
 .segmented-examples { display: flex; flex-direction: column; gap: 3px; align-items: center; }
@@ -1793,51 +2388,35 @@ defineExpose({ loadForecast });
 .segmented-btn:not(.active) svg {
   color: var(--ink);
 }
-/* เกจ์ความเสี่ยงของกิจกรรม หน้าตาเหมือน .level-chip/.scale ของการ์ด PM2.5 ตอนนี้ด้านบน
-   ผู้ใช้จะอ่านสองการ์ดได้แบบเดียวกัน คะแนน 0/20/40/60/80/100 ตรงกับขอบ PM25_LEVELS ทั้ง 5 ช่วงพอดี
-   (ดู riskLevelIndex) จึงใช้ currentRiskScore.score เป็นตำแหน่ง % บนแถบได้เลย ไม่ต้องคิดแบบ scaleMarkerPct() */
-.level-chip-lg {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 18px;
-  background: var(--track);
-  margin-bottom: 4px;
+/* หน้าปัดความเสี่ยงของกิจกรรม: ช่องสีของระดับปัจจุบันเข้ม ช่องอื่นจาง เข็มหมุนแบบเด้ง (cubic-bezier เกิน 1)
+   คะแนน 0/20/40/60/80/100 ตรงกับขอบ PM25_LEVELS ทั้ง 5 ช่วงพอดี (ดู riskLevelIndex) แต่ละช่องจึงกว้าง 36 องศาเท่ากัน */
+.risk-dial { position: relative; display: flex; flex-direction: column; align-items: center; margin-top: 8px; }
+.risk-dial svg { width: min(100%, 280px); height: auto; overflow: visible; }
+.risk-dial-arc { fill: none; stroke-width: 22; opacity: 0.35; transition: opacity 0.4s ease; }
+.risk-dial-arc.active { opacity: 1; }
+.risk-dial-needle {
+  fill: var(--ink);
+  transform-origin: 150px 150px;
+  transition: transform 0.9s cubic-bezier(0.34, 1.45, 0.64, 1);
 }
-.level-icon-badge {
-  flex-shrink: 0;
-  width: 42px;
-  height: 42px;
-  border-radius: 50%;
-  background: var(--card);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.risk-dial-ends {
+  display: flex; justify-content: space-between; width: min(100%, 280px);
+  margin-top: 2px; font-size: 0.72rem; color: var(--muted);
 }
-.status-excellent .level-icon-lg { color: var(--excellent); }
-.status-good .level-icon-lg { color: var(--good); }
-.status-moderate .level-icon-lg { color: var(--moderate); }
-.status-unhealthy .level-icon-lg { color: var(--unhealthy); }
-.status-bad .level-icon-lg { color: var(--bad); }
-.level-name-lg { font-size: 1.05rem; font-weight: 600; line-height: 1.3; }
-.level-score-sm { font-size: 0.8rem; color: var(--muted); margin-top: 1px; }
-.gauge-track { position: relative; display: flex; gap: 4px; padding: 8px 0; }
-.gauge-seg { flex: 1; height: 8px; border-radius: 4px; opacity: 0.35; }
-.gauge-seg-active { opacity: 1; }
-.gauge-marker {
-  position: absolute;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  border-radius: 50%;
-  background: var(--card);
-  border: 3px solid var(--ink);
-  transform: translateY(-50%);
-  transition: left 0.5s ease;
+.risk-dial-score { margin-top: 2px; font-family: var(--font-display); font-weight: 600; font-size: 2.1rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.risk-dial-sub { font-size: 0.75rem; color: var(--muted); }
+.risk-dial-level { margin-top: 4px; font-size: 0.95rem; font-weight: 700; }
+.risk-dial-level.status-excellent { color: var(--excellent); }
+.risk-dial-level.status-good { color: var(--lowest); }
+.risk-dial-level.status-moderate { color: #a16207; }
+.risk-dial-level.status-unhealthy { color: #c2410c; }
+.risk-dial-level.status-bad { color: var(--danger); }
+:root[data-theme="dark"] .risk-dial-level.status-moderate { color: var(--moderate); }
+:root[data-theme="dark"] .risk-dial-level.status-unhealthy { color: var(--unhealthy); }
+.risk-advice-center { text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+  .risk-dial-needle, .risk-dial-arc { transition: none; }
 }
-.gauge-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 5px; }
 .risk-advice { margin: 12px 0 0; font-size: 0.92rem; line-height: 1.55; color: var(--muted); }
 .disclaimer-text { margin: 8px 0 0; font-size: 0.78rem; line-height: 1.5; color: var(--muted); opacity: 0.85; }
 /* หมายเหตุทางการแพทย์: เล็กกว่าข้อความสรุป สีเทาแต่ไม่ลด opacity (ต่างจาก .disclaimer-text ที่จางกว่า)
@@ -1934,7 +2513,8 @@ defineExpose({ loadForecast });
 .retry-btn:hover { opacity: 0.9; }
 
 @media (prefers-reduced-motion: reduce) {
-  .hero, .scale-marker, .bar, .bar-range-cap { transition: none; }
+  .hero, .scale-marker, .bar, .bar-range-cap, .tile-fill { transition: none; }
+  .wind-line { animation: none; }
   .skeleton { animation: none; }
   .fade-enter-active, .fade-leave-active { transition: none; }
   .dq-toggle :deep(svg) { transition: none; }
@@ -1995,6 +2575,46 @@ defineExpose({ loadForecast });
   white-space: nowrap; background: #2563eb; color: #ffffff; font-weight: 700;
   font-size: 0.72rem; padding: 3px 9px; border-radius: 7px; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35);
   pointer-events: none;
+}
+
+/* การ์ดลอยของจังหวัดที่เลือก อยู่เหนือแผนที่ ชั้นเดียวกับปุ่มซูมออก เว้นขอบล่างให้ข้อความลิขสิทธิ์แผนที่ */
+.map-focus-card {
+  position: absolute; left: 10px; right: 10px; bottom: 22px; z-index: 600;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px;
+  padding: 12px 16px; border-radius: 16px;
+  background: var(--card); color: var(--ink); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.16);
+}
+.mfc-now { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mfc-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mfc-name { font-size: 0.85rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mfc-value { font-family: var(--font-display); font-size: 1.75rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.mfc-unit { font-family: var(--font-sans); font-size: 0.72rem; font-weight: 500; color: var(--muted); margin-left: 4px; }
+.mfc-level {
+  flex-shrink: 0; padding: 2px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; line-height: 1.5;
+  color: #fff; white-space: nowrap;
+}
+.mfc-level.status-excellent { background: var(--excellent); }
+.mfc-level.status-good { background: #15803d; }
+.mfc-level.status-moderate { background: #a16207; }
+.mfc-level.status-unhealthy { background: #c2410c; }
+.mfc-level.status-bad { background: #b91c1c; }
+/* ฝั่งขวาแยกด้วยเส้นบาง อ่านเป็นอีกเรื่อง (ค่าข้างหน้า) ไม่ปนกับค่าตอนนี้ */
+.mfc-peak {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding-left: 16px; border-left: 1px solid var(--line);
+}
+.mfc-peak-label, .mfc-peak-time { font-size: 0.72rem; color: var(--muted); line-height: 1.2; white-space: nowrap; }
+.mfc-peak-value { display: flex; align-items: center; gap: 6px; font-size: 1.15rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.mfc-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+/* ตรงกับ PC_LAYOUT_QUERY */
+@media (min-width: 960px) { .map-focus-card { display: none; } }
+.map-card-enter-active { transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.35s ease; }
+.map-card-leave-active { transition: opacity 0.15s ease; }
+.map-card-enter-from { transform: translateY(16px); opacity: 0; }
+.map-card-leave-to { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .map-card-enter-active, .map-card-leave-active { transition: none; }
 }
 
 @media (max-width: 600px) {

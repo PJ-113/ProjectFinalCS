@@ -2394,7 +2394,7 @@ _PM25_HISTORY_FEATURES = (
     "pm25_lag_3", "pm25_lag_6", "pm25_lag_12",
     "pm25_roll_mean_6", "pm25_roll_mean_24", "pm25_roll_std_6", "pm25_roll_std_24",
 )
-# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง ใน prompt แยกไว้อีกกลุ่ม LLM จะได้ไม่เอาไปอธิบายทิศทาง
+# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง สรุปวันนี้ไม่ส่งเข้า prompt LLM จะได้ไม่เอาไปอธิบายทิศทาง
 _DIRECTIONLESS_FACTORS = (_PM25_HISTORY_GROUP,) + _PM25_HISTORY_FEATURES
 
 
@@ -2427,7 +2427,7 @@ def _top_shap_factors(shap_pairs, limit=3):
 
 def _has_directional_narrative(feature_name, direction):
     """ปัจจัยนี้มีคำบรรยายตามทิศใน _FACTOR_NARRATIVE_TH ไหม ถ้าไม่มี (เช่น อุณหภูมิฝั่งดันลง ทิศทางลม)
-    prompt จะมีแค่ชื่อปัจจัย จึงต้องอยู่ในกลุ่มที่ไม่บอกทิศ ไม่งั้น LLM เขียนเป็นเหตุผลตามหัวข้อกลุ่มเอง"""
+    prompt จะมีแค่ชื่อปัจจัย จึงไม่ส่งเข้า prompt ไม่งั้น LLM เขียนเป็นเหตุผลตามหัวข้อกลุ่มเอง"""
     return (feature_name, direction) in _FACTOR_NARRATIVE_TH and feature_name not in _DIRECTIONLESS_FACTORS
 
 
@@ -2435,21 +2435,26 @@ def _shap_direction(val):
     return "up" if val > 0 else "down"
 
 
+def _factor_in_prompt(name, val):
+    """ส่งเข้า prompt เฉพาะปัจจัยที่บอกทิศได้ ปัจจัยที่ไม่บอกทิศ (เช่น ค่าฝุ่นย้อนหลัง) LLM เขียนออกมาเป็น
+    ประโยคเรื่องการทำงานของโมเดล เช่น "ค่าฝุ่นที่ผ่านมามีผลต่อการพยากรณ์" ซึ่งผู้อ่านเอาไปใช้ไม่ได้
+    ไม่ดึงอันดับถัดไปมาแทน เพราะอันดับ 4-5 มักมีค่า SHAP น้อย ได้เหตุผลที่อ่อนกว่า"""
+    return _has_directional_narrative(name, _shap_direction(val))
+
+
 def _format_shap_factor_lines(shap_pairs, limit=3):
-    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง / ไม่บอกทิศ
+    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง
     ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง"""
-    top_factors = _top_shap_factors(shap_pairs, limit)
+    top_factors = [(n, v) for n, v in _top_shap_factors(shap_pairs, limit) if _factor_in_prompt(n, v)]
     if not top_factors:
         return "- ไม่มีข้อมูลปัจจัยเพิ่มเติมสำหรับรอบนี้"
-    sections = {"up": [], "down": [], "none": []}
+    sections = {"up": [], "down": []}
     for name, val in top_factors:
         direction = _shap_direction(val)
-        key = direction if _has_directional_narrative(name, direction) else "none"
-        sections[key].append(f"- {_factor_narrative_th(name, direction)}")
+        sections[direction].append(f"- {_factor_narrative_th(name, direction)}")
     headers = {
         "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
         "down": "ปัจจัยที่ช่วยให้ค่าฝุ่นที่พยากรณ์ต่ำลง:",
-        "none": "ข้อมูลที่มีผลต่อการพยากรณ์ แต่ไม่ได้บอกว่าทำให้สูงขึ้นหรือต่ำลง:",
     }
     return "\n".join(
         headers[key] + "\n" + "\n".join(lines)
@@ -2482,7 +2487,6 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f"แนวโน้มเอง ห้ามพูดตัวเลขค่าเฉลี่ย {daily_avg_pm25} ซ้ำอีก (มีตัวเลขแสดงแยกไว้บนหน้าจออยู่แล้ว ไม่ต้องย้ำ) "
         f"(2) สาเหตุหลักโดยอ้างอิงจากปัจจัยที่ให้มาข้างต้นเท่านั้น ห้ามเดาสาเหตุเอง "
         f"ห้ามระบุช่วงเวลาของวัน (เช่น ช่วงเช้า ช่วงบ่าย ช่วงเย็น กลางคืน) เว้นแต่ข้อเท็จจริงด้านบนระบุไว้ "
-        f"ปัจจัยที่ไม่ได้บอกว่าสูง ต่ำ เพิ่มขึ้น หรือลดลง ให้กล่าวถึงตามที่เขียนไว้ ห้ามสรุปทิศทางเอง "
         f'ห้ามใช้คำว่า "สะสม" (เช่น "ฝุ่นสะสม" หรือ "ค่าฝุ่นที่สะสมมา") เพราะข้อมูลที่ให้ไม่ได้บอกว่าฝุ่นสะสมเพิ่มขึ้น '
         f"ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
         f"และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
@@ -2759,12 +2763,13 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
         shap_pairs = None
         details["shap_error"] = type(e).__name__
 
-    # ชุดเดียวกับที่ _format_shap_factor_lines() ใส่ใน prompt ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
+    # 3 อันดับแรกชุดเดียวกับที่ _format_shap_factor_lines() ใช้ in_prompt บอกว่าตัวไหนถูกส่งเข้า prompt จริง
+    # ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
     # ปัจจัยกลุ่มค่าฝุ่นย้อนหลังเก็บค่าของสมาชิกไว้ใน members ด้วย ย้อนดูได้ว่ารวมจากอะไร
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
-    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt และปัจจัยที่ไม่มีคำบรรยายตามทิศอยู่กลุ่มไม่บอกทิศ ใช้แยกแถวก่อนและหลังตอนวัดผล
-    details["factor_rules"] = "no_location+undirected_none"
+    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt และส่งเฉพาะปัจจัยที่บอกทิศได้ ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+directional_only"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
@@ -2773,6 +2778,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
             "shap": round(float(val), 4),
             "direction": direction,
             "narrative": _factor_narrative_th(name, direction),
+            "in_prompt": _factor_in_prompt(name, val),
         }
         if name == _PM25_HISTORY_GROUP:
             factor["members"] = {k: round(v, 4) for k, v in history_members.items()}
@@ -4200,6 +4206,26 @@ def api_provinces_overview():
         """)
         current_by_province = {province: (recorded_at_utc, latest_pm25) for province, recorded_at_utc, latest_pm25 in cur.fetchall()}
 
+        # ค่าสูงสุดของรอบพยากรณ์ล่าสุดแต่ละจังหวัด ใช้ในการ์ดลอยบนแผนที่ นับเฉพาะชั่วโมงที่ยังไม่ถึง
+        # (รอบล่าสุดเริ่มนับจากเวลาของข้อมูลล่าสุด ซึ่งช้ากว่าเวลาจริง 1-3 ชม. ต้นรอบจึงเป็นอดีตไปแล้ว)
+        # เรียงตามเวลา ถ้าค่าเท่ากันได้ชั่วโมงที่มาถึงก่อน
+        cur.execute("""
+            SELECT pl.province, pl.target_time_utc, pl.predicted_pm25
+            FROM prediction_log pl
+            JOIN (SELECT province, MAX(predicted_at_utc) AS latest FROM prediction_log GROUP BY province) l
+              ON pl.province = l.province AND pl.predicted_at_utc = l.latest
+            ORDER BY pl.province, pl.target_time_utc
+        """)
+        now_utc = pd.Timestamp.now(tz="UTC")
+        peak_by_province = {}
+        for province, target_time_utc, predicted_pm25 in cur.fetchall():
+            target = pd.Timestamp(target_time_utc)
+            if target <= now_utc:
+                continue
+            best = peak_by_province.get(province)
+            if best is None or predicted_pm25 > best[1]:
+                peak_by_province[province] = (target, predicted_pm25)
+
         forecast_by_province = {}
         if horizon > 0:
             cur.execute("""
@@ -4226,6 +4252,7 @@ def api_provinces_overview():
                 "current_pm25": None, "current_status": None, "current_recorded_at_th": None, "current_source": None,
                 "forecast_pm25": None, "forecast_status": None,
                 "forecast_target_time_th": None, "forecast_model_used": None,
+                "peak_24h_pm25": None, "peak_24h_status": None, "peak_24h_time_th": None,
             }
             # ค่าตอนนี้บนหมุดใช้ Air4Thai ชุดเดียวกับการ์ด "PM2.5 ตอนนี้" (get_forecast/api_current_pm25) สองที่จะได้ตรงกัน
             # ถ้าใช้ latest_pm25 จาก notification_log (OpenAQ ของรอบพยากรณ์ล่าสุด) สีระดับจะไม่ตรงกับการ์ดบ่อย
@@ -4251,6 +4278,13 @@ def api_provinces_overview():
                 row["forecast_status"] = pm25_status(predicted_pm25)
                 row["forecast_target_time_th"] = pd.Timestamp(target_time_utc).tz_convert("Asia/Bangkok").strftime("%Y-%m-%d %H:%M")
                 row["forecast_model_used"] = model_used
+
+            peak = peak_by_province.get(p["province_en"])
+            if peak is not None:
+                peak_time, peak_pm25 = peak
+                row["peak_24h_pm25"] = round(float(peak_pm25), 1)
+                row["peak_24h_status"] = pm25_status(peak_pm25)
+                row["peak_24h_time_th"] = peak_time.tz_convert("Asia/Bangkok").strftime("%Y-%m-%d %H:%M")
 
             results.append(row)
 
@@ -4346,6 +4380,7 @@ def api_current_pm25():
 
 
 NOTIF_SCAN_WINDOW = 500
+
 
 # ระดับเปลี่ยน: กันไม่ให้ค่าที่แกว่งข้ามเส้นระหว่าง 2 ระดับไปมาทุกชั่วโมงเตือนซ้ำ
 # scheduler รันชั่วโมงละครั้ง นับเป็นแถวจึงเท่ากับนับชั่วโมง

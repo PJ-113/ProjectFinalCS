@@ -50,6 +50,10 @@ export function buildRiskAlert(alert, riskGroup) {
 // กระดิ่งตั้ง pending แล้วพาไปหน้าแรก DashboardMap เห็น pending ตอนข้อมูลจังหวัดนั้นโหลดเสร็จ ก็เลื่อนไปกราฟแล้วล้างค่า
 export const riskJump = reactive({ pending: false })
 
+// แบนเนอร์เตือนฝุ่นใน DashboardMap บินเข้ากระดิ่งตอนหด เพิ่ม count แล้ว AppHeader สั่นกระดิ่งหนึ่งครั้ง
+// (คนละ component กัน จึงสื่อสารผ่านค่าที่แชร์ แบบเดียวกับ riskJump)
+export const bellPing = reactive({ count: 0 })
+
 // "พรุ่งนี้ " หน้าเวลาที่ข้ามเที่ยงคืน ต้องตรงกับ _day_th() ใน app.py
 function dayPrefix(tomorrow) {
   return (tomorrow ? t('พรุ่งนี้') : t('วันนี้')) + ' '
@@ -292,6 +296,67 @@ function formatHM(date) {
 // ป้ายเวลาของรายการประวัติ: รายการที่มีช่วงเสี่ยงใน 24 ชม. เป็นผลพยากรณ์ ณ เวลานั้น
 // จึงขึ้นต้นว่า "พยากรณ์เมื่อ" ผู้ใช้จะเข้าใจว่าเวลาต่างจากคำเตือนปัจจุบันได้ ส่วนรายการอื่น (ระดับเปลี่ยน,
 // ฝุ่นตอนนั้นสูง, แนวโน้มดีขึ้น) มาจากค่าที่วัดได้จริง ใช้เวลาเฉยๆ
+// ประเภทหลักของรายการประวัติ ใช้เลือกไอคอนวงกลมทั้งในกล่องกระดิ่ง (AppHeader) และหน้า /notifications
+// เรื่องเสี่ยงมาก่อน เพราะเป็นหัวข้อหลักของแถวนั้น (summarizeHistoryItem ก็เลือก headline แบบเดียวกัน)
+export function historyKind(item) {
+  if (item.risk_horizons?.length || item.current_at_risk) return 'risk'
+  if (item.transition) return item.transition.direction === 'worse' ? 'worse' : 'better'
+  if (item.trend_direction === 'down') return 'trend'
+  return 'info'
+}
+
+// "2026-12-23" -> "วันนี้" / "เมื่อวาน" / "21 ธ.ค." ใช้เป็นหัววันของหน้า /notifications
+export function formatDayLabel(dateStr) {
+  const d = parseThaiDateTime(`${dateStr} 00:00`)
+  const now = new Date()
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (d.toDateString() === now.toDateString()) return t('วันนี้')
+  if (d.toDateString() === yesterday.toDateString()) return t('เมื่อวาน')
+  const months = isEn() ? EN_MONTHS_ABBR : THAI_MONTHS_ABBR
+  return `${d.getDate()} ${months[d.getMonth()]}`
+}
+
+// เวลาอย่างเดียว ("13:00 น.") ของ recorded_at_th ใช้ใต้หัววันที่บอกวันไว้แล้ว
+export function formatTimeOnly(str) {
+  return formatHM(parseThaiDateTime(str))
+}
+
+// รอบที่ติดกันในวันเดียวกันที่บอกเรื่องเดียวกัน (ประเภทและหัวข้อเหมือนกัน ไม่มีหมายเหตุเพิ่ม) รวมเป็นรายการเดียว
+// ช่วงฝุ่นสูงระบบพยากรณ์ใหม่ทุกชั่วโมง ข้อความ "ควรระวังฝุ่น..." จึงซ้ำทุกชั่วโมง
+// รอบที่มีหมายเหตุ (ระดับเปลี่ยน แนวโน้ม ข้อมูลไม่ครบ) แยกเป็นรายการของตัวเองเสมอ ไม่ให้หายไปในกลุ่ม
+// item ต้องมี kind (historyKind) และ summary (summarizeHistoryItem) แล้ว ใช้ทั้งกล่องกระดิ่งและหน้า /notifications
+function isPlainHistoryItem(item) {
+  const sm = item.summary
+  return !sm.note && !sm.transitionNote && !sm.goodNews
+}
+export function canJoinHistory(prev, item) {
+  return prev.recorded_at_th.slice(0, 10) === item.recorded_at_th.slice(0, 10)
+    && isPlainHistoryItem(prev) && isPlainHistoryItem(item)
+    && prev.kind === item.kind && prev.summary.headline === item.summary.headline
+}
+
+// เรียงรายการ (ใหม่ไปเก่า) เป็นกลุ่มตาม canJoinHistory แต่ละกลุ่มคือ { key, items } key = เวลาของรอบล่าสุด
+export function groupHistoryItems(items) {
+  const entries = []
+  for (const item of items) {
+    const last = entries[entries.length - 1]
+    if (last && canJoinHistory(last.items[last.items.length - 1], item)) last.items.push(item)
+    else entries.push({ key: item.recorded_at_th, items: [item] })
+  }
+  return entries
+}
+
+// "18:00–19:00 น." จากรอบเก่าสุดถึงรอบล่าสุดของกลุ่ม withDay: ใส่ "วันนี้"/"เมื่อวาน"/วันที่ข้างหน้าด้วย (กล่องกระดิ่งไม่มีหัววัน)
+export function historySpanLabel(entryItems, { withDay = false } = {}) {
+  const latestDate = parseThaiDateTime(entryItems[0].recorded_at_th)
+  const latest = formatHM(latestDate)
+  const oldest = formatHM(parseThaiDateTime(entryItems[entryItems.length - 1].recorded_at_th)).replace(/ น\.$/, '')
+  const range = `${oldest}–${latest}`
+  const time = withDay ? formatCardTime(entryItems[0].recorded_at_th).replace(latest, range) : range
+  return entryItems[0].risk_horizons?.length ? t('พยากรณ์เมื่อ {time}', { time }) : time
+}
+
 export function historyTimeLabel(item) {
   const time = formatCardTime(item.recorded_at_th)
   return item.risk_horizons?.length ? t('พยากรณ์เมื่อ {time}', { time }) : time
@@ -427,6 +492,21 @@ export async function fetchNotificationHistory(limit = 5, province = provinceSta
     notificationHistory.status = 'error'
     throw err
   }
+}
+
+// ประวัติสำหรับหน้า /notifications โหลดแยกจาก notificationHistory (ชุดของกล่องกระดิ่ง)
+// ไม่งั้นเปิดกระดิ่งระหว่างอยู่หน้านี้ รายการในหน้าจะถูกแทนด้วย 5 รายการของกระดิ่ง คืน array ของรายการ
+export async function fetchNotificationList(limit, province) {
+  if (SAMPLE_NOTIFICATION_HISTORY) {
+    return sampleHistoryItems().slice(0, limit)
+  }
+  const params = new URLSearchParams({ limit: String(limit), province })
+  const res = await fetch(`/api/notifications?${params}`)
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    throw new Error(body.error || `Server error (${res.status})`)
+  }
+  return res.json()
 }
 
 // ===== Web Push =====

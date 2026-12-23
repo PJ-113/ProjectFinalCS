@@ -214,6 +214,107 @@ function selectDay(date) {
   selDate.value = date;
 }
 
+const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ===== ลูกเล่นตอนโหลดหรือเปลี่ยนช่วง =====
+// ค่าเฉลี่ยบนการ์ดสรุปนับจากค่าเดิมไปค่าใหม่ (ease-out 0.7 วินาที)
+const shownAvg = ref(null);
+let avgRaf = 0;
+watch(() => summary.value.avg, (to) => {
+  cancelAnimationFrame(avgRaf);
+  const from = shownAvg.value;
+  if (to == null || from == null || reduceMotion()) { shownAvg.value = to; return; }
+  const t0 = performance.now();
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / 700);
+    shownAvg.value = from + (to - from) * (1 - Math.pow(1 - k, 3));
+    if (k < 1) avgRaf = requestAnimationFrame(step);
+  };
+  avgRaf = requestAnimationFrame(step);
+}, { immediate: true });
+onUnmounted(() => cancelAnimationFrame(avgRaf));
+
+// แถบจำนวนวันและแถบอันดับเริ่มจากศูนย์แล้วยืดออก: ตั้ง armed = false แล้วเปิดในเฟรมถัดไปให้ transition วิ่ง
+const barsArmed = ref(false);
+function armBars() {
+  barsArmed.value = false;
+  requestAnimationFrame(() => requestAnimationFrame(() => { barsArmed.value = true; }));
+}
+watch([() => provinceState.selected, () => state.value === "content", () => ranking.value], ([, ready]) => { if (ready) armBars(); });
+
+// เปลี่ยนจังหวัดหรือช่วงวัน กราฟรายวันวาดเส้นใหม่จากซ้ายไปขวา (key ของกลุ่มเส้นเปลี่ยน = เล่นแอนิเมชันใหม่)
+const drawKey = computed(() => `${provinceState.selected}-${rangeDays.value}-${allDays.value.length}`);
+// จุดเด้งตามเส้น ไล่จากซ้ายไปขวาภายใน 0.6 วินาทีไม่ว่าจะมีกี่วัน
+const dotDelay = (i) => `${0.25 + (i / Math.max(1, days.value.length)) * 0.6}s`;
+
+// ลากดูค่าบนกราฟรายวัน (แบบเดียวกับกราฟรายชั่วโมงหน้าแรก): เมาส์ชี้ได้ทันที นิ้วต้องแตะค้างก่อน
+// (กราฟอยู่ในแถบเลื่อนแนวนอน ถ้าลากเลยจะชนกับการเลื่อนแถบ) วันที่ลากผ่านเป็น selDate เดียวกับการแตะช่อง
+const SCRUB_HOLD_MS = 280;
+const SCRUB_MOVE_TOLERANCE_PX = 8;
+const chartEl = ref(null);
+const scrubbing = ref(false);
+let scrubHoldTimer = 0;
+let scrubTouchStart = null;
+function scrubTo(clientX) {
+  const svg = chartEl.value;
+  if (!svg || !days.value.length) return;
+  const x = clientX - svg.getBoundingClientRect().left - PAD_X;
+  const i = Math.min(days.value.length - 1, Math.max(0, Math.floor(x / cellW.value)));
+  const date = days.value[i].date;
+  if (date !== selDate.value) selDate.value = date;
+}
+function stopScrub() {
+  clearTimeout(scrubHoldTimer);
+  scrubTouchStart = null;
+  scrubbing.value = false;
+}
+function onChartPointerMove(e) {
+  if (e.pointerType !== "mouse") return;
+  scrubbing.value = true;
+  scrubTo(e.clientX);
+}
+function onChartTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  const touch = e.touches[0];
+  scrubTouchStart = { x: touch.clientX, y: touch.clientY };
+  clearTimeout(scrubHoldTimer);
+  scrubHoldTimer = setTimeout(() => {
+    scrubbing.value = true;
+    scrubTo(scrubTouchStart?.x ?? touch.clientX);
+    navigator.vibrate?.(10);
+  }, SCRUB_HOLD_MS);
+}
+function onChartTouchMove(e) {
+  const touch = e.touches[0];
+  if (scrubbing.value) {
+    e.preventDefault();
+    scrubTo(touch.clientX);
+  } else if (scrubTouchStart && Math.hypot(touch.clientX - scrubTouchStart.x, touch.clientY - scrubTouchStart.y) > SCRUB_MOVE_TOLERANCE_PX) {
+    // นิ้วขยับก่อนครบเวลาแตะค้าง = ตั้งใจเลื่อนแถบ ไม่ใช่ลากดูค่า
+    clearTimeout(scrubHoldTimer);
+    scrubTouchStart = null;
+  }
+}
+function onChartClick(e) {
+  if (!scrubbing.value) scrubTo(e.clientX);
+}
+onUnmounted(() => clearTimeout(scrubHoldTimer));
+// ป้ายลอยข้างเส้นตั้งระหว่างลาก ใกล้ขอบขวาสุดย้ายไปซ้าย
+const scrubBubble = computed(() => {
+  if (!scrubbing.value) return null;
+  const i = days.value.findIndex((d) => d.date === selDate.value);
+  const d = days.value[i];
+  if (!d || d.avg == null) return null;
+  return {
+    x: xFor(i),
+    flip: i >= days.value.length - 3,
+    date: isToday(d) ? t("วันนี้") : shortDate(d.date),
+    avg: f1(d.avg),
+    level: t(levelOf(d.avg).status),
+    color: levelColor(d.avg),
+  };
+});
+
 // เลื่อนแถบกราฟไปขวาสุด (วันนี้) ใช้ตอนโหลดเสร็จและตอนเปลี่ยนแท็บช่วงวัน
 function scrollToEnd() {
   const el = scrollEl.value;
@@ -298,6 +399,8 @@ const mini = computed(() => {
       </div>
 
       <div class="range-tabs" role="group" :aria-label="t('ช่วงเวลา')">
+        <!-- แถบทึบใต้ปุ่มที่เลือก เลื่อนไปหาปุ่มใหม่แทนการกระโดด -->
+        <span class="range-pill" :style="{ '--idx': RANGES.indexOf(rangeDays) }" aria-hidden="true"></span>
         <button
           v-for="n in RANGES"
           :key="n"
@@ -330,7 +433,7 @@ const mini = computed(() => {
         <section class="card">
           <h2>{{ t('ค่าเฉลี่ย {n} วันล่าสุด', { n: rangeDays }) }}</h2>
           <div class="sum-main">
-            <span class="sum-value">{{ f1(summary.avg) }}</span>
+            <span class="sum-value">{{ f1(shownAvg) }}</span>
             <span class="unit">µg/m³</span>
             <span v-if="summary.avg != null" class="level-chip" :style="{ '--lv': levelColor(summary.avg) }">{{ t(levelOf(summary.avg).status) }}</span>
           </div>
@@ -341,10 +444,10 @@ const mini = computed(() => {
                 v-show="c > 0"
                 :key="i"
                 class="days-bar-seg"
-                :style="{ flexGrow: c, background: `var(${PM25_LEVELS[i].cssVar})` }"
+                :style="{ flexGrow: barsArmed ? c : 0, background: `var(${PM25_LEVELS[i].cssVar})` }"
               ></span>
             </div>
-            <ul class="days-legend">
+            <ul :key="drawKey" class="days-legend">
               <template v-for="(c, i) in summary.counts" :key="i">
                 <li v-if="c > 0">
                   <span class="legend-dot" :style="{ background: `var(${PM25_LEVELS[i].cssVar})` }"></span>
@@ -363,6 +466,17 @@ const mini = computed(() => {
           </div>
           <div ref="scrollEl" class="day-scroll">
             <div class="day-inner" :style="{ width: chartWidth + 'px' }">
+              <div
+                v-if="scrubBubble"
+                class="scrub-bubble"
+                :class="{ flip: scrubBubble.flip }"
+                :style="{ left: scrubBubble.x + 'px' }"
+                aria-hidden="true"
+              >
+                <span class="scrub-date">{{ scrubBubble.date }}</span>
+                <span class="scrub-value"><span class="scrub-dot" :style="{ background: scrubBubble.color }"></span>{{ scrubBubble.avg }}<span class="scrub-unit">µg/m³</span></span>
+                <span class="scrub-meta">{{ scrubBubble.level }}</span>
+              </div>
               <div class="day-cells" role="group" :aria-label="t('ค่าเฉลี่ยรายวัน')">
                 <button
                   v-for="d in days"
@@ -383,7 +497,21 @@ const mini = computed(() => {
                   <span v-if="isPartial(d)" class="tag tag-part">{{ t('ไม่ครบ') }}</span>
                 </button>
               </div>
-              <svg class="day-chart" :width="chartWidth" :height="CHART_H" :viewBox="`0 0 ${chartWidth} ${CHART_H}`" aria-hidden="true">
+              <svg
+                ref="chartEl"
+                class="day-chart"
+                :width="chartWidth"
+                :height="CHART_H"
+                :viewBox="`0 0 ${chartWidth} ${CHART_H}`"
+                aria-hidden="true"
+                @pointermove="onChartPointerMove"
+                @mouseleave="stopScrub"
+                @touchstart.passive="onChartTouchStart"
+                @touchmove="onChartTouchMove"
+                @touchend="stopScrub"
+                @touchcancel="stopScrub"
+                @click="onChartClick"
+              >
                 <defs>
                   <linearGradient id="hist-area" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stop-color="var(--w-pm25)" stop-opacity="0.28" />
@@ -391,16 +519,25 @@ const mini = computed(() => {
                   </linearGradient>
                 </defs>
                 <line v-if="chart.thrY != null" class="thr-line" :x1="PAD_X" :x2="chartWidth - PAD_X" :y1="chart.thrY" :y2="chart.thrY" />
-                <template v-for="(p, i) in chart.paths" :key="i">
-                  <path :d="p.area" fill="url(#hist-area)" />
-                  <path :d="p.line" class="pm-line" />
-                </template>
-                <circle
-                  v-for="c in chart.dots"
-                  :key="c.key"
-                  :cx="c.cx" :cy="c.cy" :r="c.r" :fill="c.fill"
-                  :class="{ ring: c.ring, faded: c.faded }"
+                <line
+                  v-if="scrubBubble"
+                  class="scrub-guide"
+                  :x1="scrubBubble.x" :x2="scrubBubble.x" y1="0" :y2="CHART_H"
                 />
+                <g :key="drawKey" class="draw">
+                  <template v-for="(p, i) in chart.paths" :key="i">
+                    <path :d="p.area" fill="url(#hist-area)" class="draw-area" />
+                    <path :d="p.line" class="pm-line draw-line" pathLength="1" />
+                  </template>
+                  <circle
+                    v-for="(c, i) in chart.dots"
+                    :key="c.key"
+                    :cx="c.cx" :cy="c.cy" :r="c.r" :fill="c.fill"
+                    class="draw-dot"
+                    :class="{ ring: c.ring, faded: c.faded }"
+                    :style="{ animationDelay: dotDelay(i) }"
+                  />
+                </g>
               </svg>
             </div>
           </div>
@@ -432,11 +569,21 @@ const mini = computed(() => {
                       </linearGradient>
                     </defs>
                     <line v-if="mini.thrY != null" class="thr-line" x1="0" :x2="miniPlotW" :y1="mini.thrY" :y2="mini.thrY" />
-                    <template v-for="(p, i) in mini.paths" :key="i">
-                      <path :d="p.area" fill="url(#hist-mini-area)" />
-                      <path :d="p.line" class="pm-line" />
-                    </template>
-                    <circle v-for="c in mini.dots" :key="c.key" :cx="c.cx" :cy="c.cy" :r="c.r" :fill="c.fill" :class="{ ring: c.ring }" />
+                    <!-- เลือกวันใหม่ (หรือเปลี่ยนจังหวัด) วาดเส้นใหม่แบบเดียวกับกราฟรายวัน -->
+                    <g :key="`${provinceState.selected}-${selDate}`" class="draw">
+                      <template v-for="(p, i) in mini.paths" :key="i">
+                        <path :d="p.area" fill="url(#hist-mini-area)" class="draw-area" />
+                        <path :d="p.line" class="pm-line draw-line" pathLength="1" />
+                      </template>
+                      <circle
+                        v-for="c in mini.dots"
+                        :key="c.key"
+                        :cx="c.cx" :cy="c.cy" :r="c.r" :fill="c.fill"
+                        class="draw-dot"
+                        :class="{ ring: c.ring }"
+                        :style="{ animationDelay: `${0.25 + (c.key / 24) * 0.6}s` }"
+                      />
+                    </g>
                     <text v-for="tk in mini.ticks" :key="tk.h" :x="tk.x" :y="MINI_H + 12" text-anchor="middle" class="mini-tick">{{ tk.label }}</text>
                   </svg>
                 </div>
@@ -464,7 +611,8 @@ const mini = computed(() => {
               <span class="rank-sub-total">{{ t('{total} จังหวัดภาคอีสาน', { total: rankRows.length }) }}<template v-if="myRank"> · </template></span><template v-if="myRank">{{ t('{name}อันดับ {r}', { name: provinceLabel, r: myRank }) }}</template>
             </span>
           </div>
-          <ol class="rank">
+          <!-- TransitionGroup เลื่อนแถวไปอันดับใหม่ตอนเปลี่ยนช่วงวัน (FLIP ผ่าน .rank-move) -->
+          <TransitionGroup tag="ol" name="rank" class="rank">
             <li v-for="{ r, i, gapBefore } in rankVisible" :key="r.province_en" :class="{ 'rank-gap': gapBefore }">
               <button
                 type="button"
@@ -478,11 +626,11 @@ const mini = computed(() => {
                   <span class="rank-name-text">{{ rankName(r) }}</span>
                   <span v-if="r.full_days < r.days * 0.8" class="rank-cov">{{ t('ข้อมูลครบ {a}/{b} วัน', { a: r.full_days, b: r.days }) }}</span>
                 </span>
-                <span class="rank-track"><span class="rank-bar" :style="{ width: (r.avg / rankMax) * 100 + '%', background: levelColor(r.avg) }"></span></span>
+                <span class="rank-track"><span class="rank-bar" :style="{ width: barsArmed ? (r.avg / rankMax) * 100 + '%' : '0%', background: levelColor(r.avg), transitionDelay: `${Math.min(i, 8) * 40}ms` }"></span></span>
                 <span class="rank-val">{{ f1(r.avg) }}</span>
               </button>
             </li>
-          </ol>
+          </TransitionGroup>
           <button
             v-if="rankRows.length > RANK_TOP"
             type="button"
@@ -540,12 +688,19 @@ const mini = computed(() => {
 }
 .province-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.range-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 16px; background: var(--track); margin-bottom: 16px; }
+.range-tabs { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 16px; background: var(--track); margin-bottom: 16px; }
+.range-pill {
+  position: absolute; top: 5px; bottom: 5px; left: 5px; width: calc((100% - 22px) / 3);
+  border-radius: 12px; background: var(--ink);
+  transform: translateX(calc(var(--idx, 1) * (100% + 6px)));
+  transition: transform 0.35s cubic-bezier(0.34, 1.3, 0.64, 1);
+}
 .range-btn {
+  position: relative; transition: color 0.25s ease;
   min-height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--ink);
   font-family: inherit; font-size: 0.92rem; font-weight: 600; cursor: pointer;
 }
-.range-btn.active { background: var(--ink); color: var(--card); }
+.range-btn.active { color: var(--card); }
 .range-btn:disabled { cursor: default; opacity: 0.6; }
 .range-btn.active:disabled { opacity: 1; }
 .range-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -578,9 +733,14 @@ const mini = computed(() => {
 .sum-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 12px; }
 .sum-value { font-family: var(--font-display); font-weight: 600; font-size: 2.2rem; line-height: 1.1; }
 .days-bar { display: flex; gap: 2px; height: 10px; border-radius: 6px; overflow: hidden; }
-.days-bar-seg { flex-basis: 0; min-width: 4px; }
+.days-bar-seg { flex-basis: 0; min-width: 4px; transition: flex-grow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .days-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.82rem; color: var(--muted); }
-.days-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.days-legend li { display: inline-flex; align-items: center; gap: 6px; animation: legend-in 0.35s ease both; }
+.days-legend li:nth-child(2) { animation-delay: 0.08s; }
+.days-legend li:nth-child(3) { animation-delay: 0.16s; }
+.days-legend li:nth-child(4) { animation-delay: 0.24s; }
+.days-legend li:nth-child(5) { animation-delay: 0.32s; }
+@keyframes legend-in { from { opacity: 0; transform: translateY(4px); } }
 .days-legend b { color: var(--ink); font-weight: 600; }
 .legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
 
@@ -606,7 +766,28 @@ const mini = computed(() => {
 .tag-low { color: var(--lowest); }
 .tag-part { color: var(--muted); }
 
-.day-chart { display: block; margin-top: 4px; }
+.day-inner { position: relative; }
+.day-chart { display: block; margin-top: 4px; cursor: crosshair; -webkit-touch-callout: none; user-select: none; }
+/* เส้นวาดจากซ้ายไปขวา (pathLength=1 ทำให้ dasharray เป็นสัดส่วนของความยาวเส้น) พื้นใต้เส้นค่อยๆ ขึ้น จุดเด้งตาม */
+.draw-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: line-draw 0.9s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+@keyframes line-draw { to { stroke-dashoffset: 0; } }
+.draw-area { animation: area-in 0.8s 0.3s ease both; }
+@keyframes area-in { from { opacity: 0; } }
+.draw-dot { transform-box: fill-box; transform-origin: center; animation: dot-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+@keyframes dot-pop { from { opacity: 0; transform: scale(0); } }
+.scrub-guide { stroke: var(--ink); stroke-width: 1.2; opacity: 0.45; }
+.scrub-bubble {
+  position: absolute; bottom: 30px; transform: translateX(10px); z-index: 2; pointer-events: none;
+  display: flex; flex-direction: column; gap: 1px; padding: 7px 11px; border-radius: 12px;
+  background: var(--ink); color: var(--card); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  font-size: 0.75rem; line-height: 1.3; white-space: nowrap;
+}
+.scrub-bubble.flip { transform: translateX(calc(-100% - 10px)); }
+.scrub-date { font-weight: 600; }
+.scrub-value { display: flex; align-items: center; gap: 5px; font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.scrub-unit { font-size: 0.7rem; font-weight: 500; opacity: 0.75; }
+.scrub-dot { width: 8px; height: 8px; border-radius: 50%; }
+.scrub-meta { opacity: 0.8; }
 .pm-line { fill: none; stroke: var(--w-pm25); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .thr-line { stroke: var(--w-pm25); stroke-width: 1; opacity: 0.3; stroke-dasharray: 2 3; }
 circle.ring { stroke: var(--card); stroke-width: 1.5; }
@@ -666,7 +847,10 @@ circle.faded { opacity: 0.5; }
 .rank-name { display: flex; flex-direction: column; line-height: 1.25; }
 .rank-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-track { display: block; height: 10px; }
-.rank-bar { display: block; height: 100%; border-radius: 5px; min-width: 4px; }
+.rank-bar { display: block; height: 100%; border-radius: 5px; min-width: 4px; transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.4s ease; }
+.rank-move { transition: transform 0.55s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.rank-enter-active { transition: opacity 0.3s ease, transform 0.3s ease; }
+.rank-enter-from { opacity: 0; transform: translateY(-4px); }
 .rank-val { font-family: var(--font-display); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 .rank-cov { font-size: 0.68rem; font-weight: 400; color: var(--muted); white-space: nowrap; }
 .rank-gap { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
@@ -678,4 +862,10 @@ circle.faded { opacity: 0.5; }
 .rank-more:hover { background: var(--track); }
 .rank-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rank-more .flip { transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .range-pill, .range-btn, .days-bar-seg, .rank-bar, .rank-move, .rank-enter-active { transition: none; }
+  .days-legend li, .draw-area, .draw-dot { animation: none; }
+  .draw-line { animation: none; stroke-dashoffset: 0; }
+}
 </style>

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, BellDot, TriangleAlert, Info, Sparkles, Settings, TrendingUp, TrendingDown } from '@lucide/vue'
 import { authState, fetchCurrentUser, isAdmin } from '../auth'
 import {
@@ -16,10 +16,14 @@ import {
   summarizeHistoryItem,
   historyTimeLabel,
   riskJump,
+  bellPing,
+  historyKind,
+  groupHistoryItems,
+  historySpanLabel,
 } from '../notifications'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { provinceState, fetchProvinces, selectProvince } from '../provinces'
-import { t, provinceName } from '../i18n'
+import { t, provinceName, localeState } from '../i18n'
 // ใช้ไฟล์โลโก้เดียวกับไอคอน PWA/favicon ใน public/
 const logoIcon = '/pwa-192x192.png'
 
@@ -33,9 +37,12 @@ const notifWrapperEl = ref(null)
 
 function toggleNotif() {
   notifOpen.value = !notifOpen.value
+  // เปิดกล่องแล้วกระดิ่งแกว่งหนึ่งครั้ง (ใช้การสั่นชุดเดียวกับตอนแบนเนอร์บินเข้ามา)
+  if (notifOpen.value) bellPing.count++
   // ดึงประวัติตอนเปิด dropdown เท่านั้น ใช้จังหวัดเดียวกับที่กระดิ่งเฝ้าอยู่
   // (home_province ถ้าตั้งไว้ ไม่งั้นจังหวัดที่เลือกดูอยู่)
-  if (notifOpen.value) fetchNotificationHistory(5, authState.user?.home_province || provinceState.selected)
+  // ดึงเผื่อไว้ HISTORY_FETCH_LIMIT รอบ เพราะรอบที่ซ้ำกันถูกรวม แล้วแสดงไม่เกิน HISTORY_SHOW_ENTRIES รายการ
+  if (notifOpen.value) fetchNotificationHistory(HISTORY_FETCH_LIMIT, authState.user?.home_province || provinceState.selected)
 }
 
 // เลือกว่ากระดิ่งจะเฝ้าจังหวัดไหน ถ้าผู้ใช้ตั้ง home_province ไว้จะใช้ /api/notifications/status
@@ -73,6 +80,39 @@ watch(() => authState.user?.home_province, () => {
 })
 
 const router = useRouter()
+const route = useRoute()
+
+// เส้นใต้แท็บเมนูบนจอคอม: เส้นเดียวที่เลื่อนไปหาแท็บที่เลือกแบบเด้งนิดๆ แทนการกระโดด
+// ชี้เมาส์แท็บอื่นมีเส้นจางไปรอ (ghost) หน้าที่ไม่มีแท็บ (เช่น ตั้งค่า) ซ่อนเส้น
+// วัดตำแหน่งจากแท็บจริงที่มีคลาส active ของ router-link จึงไม่ต้องรู้ว่า path ไหนคู่กับแท็บไหน
+const navEl = ref(null)
+const navInd = ref({ left: 0, width: 0, show: false, animate: false })
+const navGhost = ref({ left: 0, width: 0, show: false })
+function placeNavIndicator() {
+  const nav = navEl.value
+  if (!nav) return
+  const active = nav.querySelector('.nav-tab-active')
+  if (!active) { navInd.value = { ...navInd.value, show: false }; return }
+  navInd.value = { left: active.offsetLeft, width: active.offsetWidth, show: true, animate: navInd.value.show }
+}
+function onNavTabEnter(e) {
+  const tab = e.currentTarget
+  navGhost.value = { left: tab.offsetLeft, width: tab.offsetWidth, show: !tab.classList.contains('nav-tab-active') }
+}
+function onNavLeave() { navGhost.value = { ...navGhost.value, show: false } }
+watch(() => route.path, () => nextTick(placeNavIndicator))
+watch(() => localeState.locale, () => nextTick(placeNavIndicator))
+watch(() => authState.user?.role, () => nextTick(placeNavIndicator))
+let navResizeObs = null
+onMounted(() => {
+  nextTick(placeNavIndicator)
+  // ฟอนต์โหลดเสร็จทีหลังทำให้ความกว้างแท็บเปลี่ยน วัดใหม่เมื่อขนาดเมนูเปลี่ยน
+  if (navEl.value && 'ResizeObserver' in window) {
+    navResizeObs = new ResizeObserver(() => placeNavIndicator())
+    navResizeObs.observe(navEl.value)
+  }
+})
+onUnmounted(() => navResizeObs?.disconnect())
 
 // ชื่อจังหวัดที่หัวกล่องกระดิ่ง กระดิ่งเฝ้าจังหวัดหลักถ้าตั้งไว้ ไม่งั้นจังหวัดที่เปิดดู
 // (เงื่อนไขเดียวกับ refreshNotificationWatch และ toggleNotif) ใส่ไว้เพราะคนที่เปิดดูจังหวัดอื่น
@@ -93,19 +133,40 @@ function goToLaterRisk() {
 }
 
 // คิด summary/timeLabel ครั้งเดียวต่อ item ไม่ต้องเรียกซ้ำหลายรอบใน template
+// สั่นกระดิ่งเมื่อ bellPing.count เพิ่ม (แบนเนอร์เตือนฝุ่นบินเข้ามา) ตั้ง false ก่อนให้สั่นซ้ำได้ทุกครั้ง
+const bellRinging = ref(false)
+watch(() => bellPing.count, () => {
+  bellRinging.value = false
+  requestAnimationFrame(() => { bellRinging.value = true })
+})
+
 const riskAlertText = computed(() =>
   notificationState.riskAlert ? buildRiskAlert(notificationState.riskAlert, notificationState.riskGroup) : null,
 )
 
 const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toUpperCase())
 
-const historyItems = computed(() =>
-  notificationHistory.items.map((item) => ({
+// ไอคอนวงกลมหน้ารายการประวัติ ตามประเภทจาก historyKind() (notifications.js)
+const HISTORY_KIND_ICON = { risk: TriangleAlert, worse: TrendingUp, better: TrendingDown, trend: Sparkles, info: Info }
+
+// เวลาเป็นบรรทัดเล็กเหนือข้อความ ใช้ historyTimeLabel ("พยากรณ์เมื่อ วันนี้ 13:00 น.") เหมือนหน้า /notifications
+// ไม่ตัดคำว่า "พยากรณ์เมื่อ" ไม่งั้นอ่านแล้วเข้าใจว่าเป็นเวลาที่ฝุ่นสูง
+// รอบที่ติดกันซึ่งบอกเรื่องเดียวกันรวมเป็นรายการเดียว เวลาเป็นช่วง "18:00–19:00 น." พร้อมชิปจำนวนรอบ
+const HISTORY_FETCH_LIMIT = 20
+const HISTORY_SHOW_ENTRIES = 5
+const historyItems = computed(() => {
+  const enriched = notificationHistory.items.map((item) => ({
     ...item,
-    timeLabel: historyTimeLabel(item),
+    kind: historyKind(item),
     summary: summarizeHistoryItem(item),
-  })),
-)
+  }))
+  return groupHistoryItems(enriched).slice(0, HISTORY_SHOW_ENTRIES).map(({ key, items }) => ({
+    ...items[0],
+    key,
+    rounds: items.length,
+    timeLabel: items.length > 1 ? historySpanLabel(items, { withDay: true }) : historyTimeLabel(items[0]),
+  }))
+})
 </script>
 
 <template>
@@ -118,28 +179,41 @@ const historyItems = computed(() =>
         <img :src="logoIcon" alt="" class="brand-logo" aria-hidden="true" />
         <span class="brand-name">DustCast24</span>
       </router-link>
-      <nav class="app-header-nav desktop-only" :aria-label="t('เมนูหลัก')">
-        <router-link to="/" class="nav-tab" exact-active-class="nav-tab-active">{{ t('พยากรณ์') }}</router-link>
-        <router-link to="/history" class="nav-tab" active-class="nav-tab-active">{{ t('ข้อมูลย้อนหลัง') }}</router-link>
-        <router-link to="/news" class="nav-tab" active-class="nav-tab-active">{{ t('ข่าว') }}</router-link>
-        <router-link v-if="SHOW_COMPARE && isAdmin()" to="/compare" class="nav-tab" active-class="nav-tab-active">{{ t('เปรียบเทียบ') }}</router-link>
+      <nav ref="navEl" class="app-header-nav desktop-only" :aria-label="t('เมนูหลัก')" @mouseleave="onNavLeave">
+        <span
+          class="nav-ghost"
+          aria-hidden="true"
+          :style="{ left: navGhost.left + 'px', width: navGhost.width + 'px', opacity: navGhost.show ? 1 : 0 }"
+        ></span>
+        <span
+          class="nav-indicator"
+          :class="{ 'nav-indicator-animate': navInd.animate }"
+          aria-hidden="true"
+          :style="{ left: navInd.left + 'px', width: navInd.width + 'px', opacity: navInd.show ? 1 : 0 }"
+        ></span>
+        <router-link to="/" class="nav-tab" exact-active-class="nav-tab-active" @mouseenter="onNavTabEnter">{{ t('พยากรณ์') }}</router-link>
+        <router-link to="/history" class="nav-tab" active-class="nav-tab-active" @mouseenter="onNavTabEnter">{{ t('ข้อมูลย้อนหลัง') }}</router-link>
+        <router-link to="/news" class="nav-tab" active-class="nav-tab-active" @mouseenter="onNavTabEnter">{{ t('ข่าว') }}</router-link>
+        <router-link v-if="SHOW_COMPARE && isAdmin()" to="/compare" class="nav-tab" active-class="nav-tab-active" @mouseenter="onNavTabEnter">{{ t('เปรียบเทียบ') }}</router-link>
       </nav>
     </div>
     <div v-if="SHOW_EXTRA_FEATURES" class="app-header-auth">
       <div class="notif-wrapper" ref="notifWrapperEl">
         <button
           class="notif-bell"
-          :class="{ 'notif-bell-alert': notificationState.highPollutionRisk }"
+          :class="{ 'notif-bell-alert': notificationState.highPollutionRisk, 'notif-bell-ring': bellRinging }"
           @click="toggleNotif"
+          @animationend="bellRinging = false"
           :aria-label="t('การแจ้งเตือน')"
         >
           <component :is="notificationState.highPollutionRisk ? BellDot : Bell" :size="20" :stroke-width="2" aria-hidden="true" />
         </button>
         <div v-if="notifOpen" class="notif-backdrop" @click="notifOpen = false"></div>
+        <span v-if="notifOpen" class="notif-tail" aria-hidden="true"></span>
         <div v-if="notifOpen" class="notif-dropdown" role="dialog" :aria-label="t('การแจ้งเตือน')">
           <div class="notif-grip" aria-hidden="true"></div>
           <div class="notif-dropdown-title">
-            {{ t('การแจ้งเตือน') }}<span v-if="bellProvinceName" class="notif-title-province"> · {{ bellProvinceName }}</span>
+            {{ t('การแจ้งเตือน') }}<span v-if="bellProvinceName" class="notif-title-province">{{ bellProvinceName }}</span>
           </div>
           <div v-if="notificationState.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <template v-else>
@@ -197,8 +271,13 @@ const historyItems = computed(() =>
           <div v-if="notificationHistory.status === 'loading'" class="notif-empty">{{ t('กำลังโหลด...') }}</div>
           <div v-else-if="historyItems.length === 0" class="notif-empty">{{ t('ยังไม่มีประวัติการแจ้งเตือน') }}</div>
           <ul v-else class="notif-history-list">
-            <li v-for="item in historyItems" :key="item.recorded_at_th" class="notif-history-item">
-              <span class="notif-history-time">{{ item.timeLabel }}</span>
+            <li v-for="item in historyItems" :key="item.key" class="notif-history-item" :class="`notif-kind-${item.kind}`">
+              <span class="notif-history-badge" aria-hidden="true">
+                <component :is="HISTORY_KIND_ICON[item.kind]" :size="16" :stroke-width="2.2" />
+              </span>
+              <span class="notif-history-time">
+                {{ item.timeLabel }}<span v-if="item.rounds > 1" class="notif-history-rounds">{{ t('{n} รอบ', { n: item.rounds }) }}</span>
+              </span>
               <span class="notif-history-text">{{ item.summary.headline }}</span>
               <span v-if="item.summary.ranges.length" class="notif-history-ranges">
                 <span v-for="(r, i) in item.summary.ranges" :key="i" class="notif-history-chip">{{ r }}</span>
@@ -277,6 +356,7 @@ const historyItems = computed(() =>
 }
 
 .app-header-nav {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 8px;
@@ -289,16 +369,29 @@ const historyItems = computed(() =>
   color: var(--muted);
   text-decoration: none;
   font-weight: 500;
-  border-bottom: 2px solid transparent;
-  /* ให้เส้นใต้ทับเส้นคั่นล่างของ header พอดี */
-  margin-bottom: -1px;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease;
 }
 .nav-tab:hover { color: var(--ink); }
 .nav-tab-active {
   color: var(--ink);
   font-weight: 600;
-  border-bottom-color: var(--accent);
+}
+/* เส้นใต้ทับเส้นคั่นล่างของ header พอดี (bottom: -1px) เส้นจริงสีฟ้า เส้นรอตอนชี้เมาส์สีเส้นคั่น */
+.nav-indicator,
+.nav-ghost {
+  position: absolute;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  pointer-events: none;
+}
+.nav-indicator { background: var(--accent); transition: opacity 0.2s ease; }
+.nav-indicator-animate {
+  transition: left 0.4s cubic-bezier(0.34, 1.3, 0.64, 1), width 0.4s cubic-bezier(0.34, 1.3, 0.64, 1), opacity 0.2s ease;
+}
+.nav-ghost { background: var(--line); transition: left 0.25s ease, width 0.25s ease, opacity 0.2s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .nav-indicator, .nav-indicator-animate, .nav-ghost { transition: none; }
 }
 
 .app-header-auth {
@@ -413,8 +506,28 @@ const historyItems = computed(() =>
   .notif-bell-alert::after { animation: none; }
 }
 
+/* สั่นกระดิ่งหนึ่งครั้งตอนแบนเนอร์เตือนฝุ่นบินเข้ามา (bellPing) จุดแดงเด้งพร้อมกัน */
+.notif-bell-ring > svg { animation: notif-bell-ring 0.7s ease; transform-origin: 50% 10%; }
+.notif-bell-ring.notif-bell-alert::after { animation: notif-dot-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes notif-bell-ring {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(-18deg); }
+  40% { transform: rotate(14deg); }
+  60% { transform: rotate(-8deg); }
+  80% { transform: rotate(4deg); }
+}
+@keyframes notif-dot-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.9); }
+  100% { transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notif-bell-ring > svg, .notif-bell-ring.notif-bell-alert::after { animation: none; }
+}
+
 .notif-backdrop { display: none; }
 .notif-grip { display: none; }
+.notif-tail { display: none; }
 
 .notif-dropdown {
   position: absolute;
@@ -440,7 +553,7 @@ const historyItems = computed(() =>
   font-size: 1rem;
   color: var(--ink);
 }
-.notif-title-province { font-weight: 600; color: var(--muted); }
+.notif-title-province { font-weight: 600; color: var(--muted); margin-left: 8px; }
 
 .notif-empty {
   color: var(--muted);
@@ -497,15 +610,42 @@ const historyItems = computed(() =>
 }
 
 .notif-history-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: start;
 }
+/* ไอคอนวงกลมคอลัมน์ซ้าย ยาวลงทุกแถวของรายการ เวลากับเนื้อหาเรียงลงในคอลัมน์ขวา */
+.notif-history-badge {
+  grid-column: 1; grid-row: 1 / span 7;
+  width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center;
+}
+.notif-history-item > :not(.notif-history-badge) { grid-column: 2; }
+.notif-kind-risk .notif-history-badge { background: var(--warn-bg); color: var(--warn-ink); }
+.notif-kind-worse .notif-history-badge { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.notif-kind-better .notif-history-badge,
+.notif-kind-trend .notif-history-badge { background: var(--success-bg); color: var(--success-ink); }
+.notif-kind-info .notif-history-badge { background: var(--info-bg); color: var(--info-ink); }
 
 .notif-history-time {
   font-size: 0.75rem;
   color: var(--muted);
   font-weight: 600;
+}
+
+.notif-history-rounds {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--track);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.6;
+  vertical-align: 1px;
 }
 
 .notif-history-text {
@@ -552,6 +692,42 @@ const historyItems = computed(() =>
   text-decoration: underline;
 }
 
+/* เปิดกล่อง: กล่องขยายออกจากมุมกระดิ่ง แล้วของข้างในไล่ขึ้นมาทีละชิ้น (บนมือถือกล่องเลื่อนขึ้นจากขอบล่างแทน ดู media 720px)
+   ประวัติโหลดทีหลัง รายการจึงไล่ขึ้นมาเองตอนถูกใส่เข้ามา */
+.notif-dropdown { transform-origin: calc(100% - 20px) -10px; animation: notif-pop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+.notif-dropdown > *, .notif-history-item { animation: notif-rise 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.notif-dropdown > :nth-child(1) { animation-delay: 80ms; }
+.notif-dropdown > :nth-child(2) { animation-delay: 120ms; }
+.notif-dropdown > :nth-child(3) { animation-delay: 160ms; }
+.notif-dropdown > :nth-child(4) { animation-delay: 200ms; }
+.notif-dropdown > :nth-child(5) { animation-delay: 240ms; }
+.notif-dropdown > :nth-child(6) { animation-delay: 280ms; }
+.notif-dropdown > :nth-child(7) { animation-delay: 320ms; }
+.notif-dropdown > :nth-child(8) { animation-delay: 360ms; }
+.notif-dropdown > :nth-child(9) { animation-delay: 400ms; }
+.notif-dropdown > :nth-child(10) { animation-delay: 440ms; }
+.notif-history-item:nth-child(1) { animation-delay: 200ms; }
+.notif-history-item:nth-child(2) { animation-delay: 250ms; }
+.notif-history-item:nth-child(3) { animation-delay: 300ms; }
+.notif-history-item:nth-child(4) { animation-delay: 350ms; }
+.notif-history-item:nth-child(5) { animation-delay: 400ms; }
+.notif-history-item:nth-child(6) { animation-delay: 450ms; }
+@keyframes notif-pop {
+  from { opacity: 0; transform: scale(0.85) translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes notif-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes notif-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .notif-dropdown, .notif-dropdown > *, .notif-history-item, .notif-backdrop, .notif-tail { animation: none; }
+}
+
 /* ต้องอยู่หลังกฎหลักของ .notif-dropdown/.notif-backdrop/.notif-grip ไม่งั้น media query นี้ทับไม่ได้ */
 /* มือถือ (≤720px): เหลือแค่โลโก้กับกระดิ่งแถวเดียว ลิงก์อื่นอยู่ใน BottomTabBar.vue */
 @media (max-width: 720px) {
@@ -566,41 +742,56 @@ const historyItems = computed(() =>
   .app-header-auth { gap: 0; }
   .notif-bell-alert::after { top: 10px; right: 11px; }
 
-  /* dropdown แจ้งเตือนกลายเป็น bottom sheet เต็มความกว้างพร้อมพื้นหลังมืด และยก header ขึ้นเหนือ tab bar ตอนเปิด */
+  /* dropdown แจ้งเตือนเป็นกล่องลอยใต้กระดิ่ง กว้างเกือบเต็มจอ ขยายออกจากตำแหน่งกระดิ่ง มีหางชี้กลับไปที่กระดิ่ง
+     พื้นหลังมืด และยก header ขึ้นเหนือ tab bar ตอนเปิด
+     กระดิ่งกว้าง 44px ชิดขวาที่ padding 8px: กึ่งกลางกระดิ่งอยู่ห่างขอบขวาจอ 30px กล่องเว้นขอบ 8px จุดเริ่มขยายจึงอยู่ที่ 100% - 22px */
   .app-header-open { z-index: 250; }
+  /* กระดิ่งอยู่เหนือพื้นมืด เห็นชัดว่ากล่องมาจากปุ่มนี้ และกดอีกครั้งเพื่อปิดได้ */
+  .app-header-open .notif-bell { position: relative; z-index: 3; background: var(--card); }
   .notif-backdrop {
     display: block;
     position: fixed;
     inset: 0;
     background: rgba(15, 18, 22, 0.5);
     z-index: 1;
+    animation: notif-fade-in 0.25s ease;
   }
   .notif-dropdown {
     position: fixed;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    top: calc(var(--app-header-h) + env(safe-area-inset-top, 0px) + 6px);
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: auto;
     width: auto;
     max-width: none;
-    max-height: 78vh;
+    max-height: calc(100dvh - var(--app-header-h) - env(safe-area-inset-top, 0px) - var(--app-bottom-offset) - 12px);
     overflow-y: auto;
-    border-radius: 24px 24px 0 0;
-    padding: 8px 16px calc(28px + env(safe-area-inset-bottom, 0px));
-    box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.25);
+    overscroll-behavior: contain;
+    border-radius: 20px;
+    padding: 14px 16px 12px;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28);
     font-size: 0.95rem;
     z-index: 2;
+    transform-origin: calc(100% - 22px) -8px;
   }
-  .notif-grip {
+  .notif-tail {
     display: block;
-    width: 40px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--line);
-    margin: 4px auto 8px;
+    position: fixed;
+    top: calc(var(--app-header-h) + env(safe-area-inset-top, 0px) - 1px);
+    right: calc(max(8px, env(safe-area-inset-right, 0px)) + 15px);
+    width: 14px;
+    height: 14px;
+    background: var(--card);
+    border-left: 1px solid var(--line);
+    border-top: 1px solid var(--line);
+    border-radius: 3px 0 0 0;
+    transform: rotate(45deg);
+    z-index: 3;
+    animation: notif-fade-in 0.2s ease 0.08s both;
   }
   .notif-dropdown-title { font-size: 1.15rem; }
-  .notif-history-list { max-height: 40vh; }
+  /* ทั้งกล่องเลื่อนได้อยู่แล้ว ไม่ให้รายการประวัติมีแถบเลื่อนซ้อนข้างใน */
+  .notif-history-list { max-height: none; overflow: visible; }
   .notif-history-chip { font-size: 0.75rem; padding: 3px 9px; }
   .notif-dropdown-link { display: inline-block; padding: 12px 0 0; font-size: 0.95rem; }
 }

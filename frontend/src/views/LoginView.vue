@@ -1,9 +1,13 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { TriangleAlert } from '@lucide/vue'
+import { TriangleAlert, Mail, Check } from '@lucide/vue'
 import { login } from '../auth'
+import { selectProvince } from '../provinces'
 import { t } from '../i18n'
+import AuthPasswordInput from '../components/AuthPasswordInput.vue'
+import AuthSubmitButton from '../components/AuthSubmitButton.vue'
+import { EMAIL_LOOKS_VALID, SUCCESS_HOLD_MS, wait } from '../authForm'
 
 const route = useRoute()
 const router = useRouter()
@@ -11,18 +15,31 @@ const router = useRouter()
 const email = ref('')
 const password = ref('')
 const errorMessage = ref('')
-const submitting = ref(false)
+const status = ref('idle') // idle | loading | success
+const shaking = ref(false)
+
+const emailOk = computed(() => EMAIL_LOOKS_VALID.test(email.value.trim()))
+
+// สั่นการ์ดเมื่อผิด: ถอด class ก่อนแล้วใส่ใหม่ในเฟรมถัดไป ให้ผิดซ้ำก็ยังสั่นทุกครั้ง
+function shake() {
+  shaking.value = false
+  requestAnimationFrame(() => { shaking.value = true })
+}
 
 async function handleSubmit() {
   errorMessage.value = ''
-  submitting.value = true
+  status.value = 'loading'
   try {
-    await login(email.value, password.value)
+    const user = await login(email.value, password.value)
+    status.value = 'success'
+    // มีจังหวัดหลักก็เปิดจังหวัดนั้น (เครื่องใหม่จะได้ไม่ค้างที่ขอนแก่นซึ่งเป็นค่าเริ่มต้น)
+    if (user?.home_province) selectProvince(user.home_province)
+    await wait(SUCCESS_HOLD_MS)
     router.push(route.query.redirect || '/')
   } catch (e) {
+    status.value = 'idle'
     errorMessage.value = e.message
-  } finally {
-    submitting.value = false
+    shake()
   }
 }
 </script>
@@ -35,24 +52,35 @@ async function handleSubmit() {
         <p class="lead">{{ t('รับการแจ้งเตือนฝุ่นของจังหวัดหลัก และปรับคำแนะนำให้ตรงกับกลุ่มเสี่ยงของคุณ') }}</p>
       </div>
 
-      <form class="card form" @submit.prevent="handleSubmit">
+      <form class="card form" :class="{ shake: shaking }" @submit.prevent="handleSubmit" @animationend="shaking = false">
         <label class="field">
           <span class="field-label">{{ t('อีเมล') }}</span>
-          <input v-model="email" type="email" required autocomplete="email" placeholder="name@example.com" />
+          <span class="iw">
+            <Mail class="lead-ic" :size="18" :stroke-width="2" aria-hidden="true" />
+            <input v-model="email" type="email" required autocomplete="email" placeholder="name@example.com" />
+            <span class="tick" :class="{ on: emailOk }" aria-hidden="true"><Check :size="14" :stroke-width="3" /></span>
+          </span>
         </label>
 
         <label class="field">
           <span class="field-label">{{ t('รหัสผ่าน') }}</span>
-          <input v-model="password" type="password" required autocomplete="current-password" />
+          <AuthPasswordInput v-model="password" required autocomplete="current-password" />
         </label>
 
-        <p v-if="errorMessage" class="msg msg-error" role="alert">
-          <TriangleAlert :size="18" :stroke-width="2" aria-hidden="true" />{{ errorMessage }}
-        </p>
+        <div class="msg-slot" :class="{ on: errorMessage }">
+          <div class="msg-slot-inner">
+            <p v-if="errorMessage" class="msg msg-error" role="alert">
+              <TriangleAlert :size="18" :stroke-width="2" aria-hidden="true" />{{ errorMessage }}
+            </p>
+          </div>
+        </div>
 
-        <button type="submit" class="btn btn-primary" :disabled="submitting">
-          {{ submitting ? t('กำลังเข้าสู่ระบบ...') : t('เข้าสู่ระบบ') }}
-        </button>
+        <AuthSubmitButton
+          :state="status"
+          :label="t('เข้าสู่ระบบ')"
+          :busy-label="t('กำลังเข้าสู่ระบบ...')"
+          :done-label="t('เข้าสู่ระบบแล้ว')"
+        />
       </form>
 
       <p class="switch-link">
@@ -95,8 +123,9 @@ h1 { font-size: 1.9rem; font-weight: 700; line-height: 1.25; margin: 0; }
 .field-label { font-size: 0.9rem; font-weight: 600; color: var(--ink); }
 
 input {
+  width: 100%;
   min-height: 52px;
-  padding: 0 16px;
+  padding: 0 44px;
   border: 1.5px solid var(--line);
   border-radius: 14px;
   background: var(--card);
@@ -104,8 +133,7 @@ input {
   font-family: inherit;
   font-size: 1rem; /* ตัวอักษรอย่างน้อย 16px กัน iOS ซูมเข้าตอนแตะช่องพิมพ์ */
 }
-input:focus-visible,
-.btn:focus-visible {
+input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -123,22 +151,57 @@ input:focus-visible,
 .msg > svg { flex-shrink: 0; margin-top: 2px; }
 .msg-error { background: var(--warn-bg); color: var(--danger); border: 1px solid var(--danger-line); }
 
-.btn {
-  min-height: 52px;
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 26px;
-  border: 1.5px solid var(--ink);
-  background: var(--ink);
-  color: var(--card);
-  font-family: inherit;
-  font-size: 1rem;
-  font-weight: 600;
-  cursor: pointer;
+
+/* ช่องกรอกมีไอคอนนำหน้า (เด้งเป็นสีฟ้าตอนแตะ) และเครื่องหมายถูกเมื่ออีเมลรูปแบบถูก */
+.iw { position: relative; display: block; }
+.lead-ic {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+  transition: color 0.2s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.btn:disabled { opacity: 0.6; cursor: default; }
+.iw:focus-within .lead-ic { color: var(--accent); transform: translateY(-50%) scale(1.15); }
+.tick {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--success-bg);
+  color: var(--success-ink);
+  transform: translateY(-50%) scale(0);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  pointer-events: none;
+}
+.tick.on { transform: translateY(-50%) scale(1); }
+
+/* ข้อความผิดพลาดเลื่อนลงมา (ชดเชย gap ของฟอร์มตอนว่างด้วย margin ติดลบ) */
+.msg-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-top: -16px;
+  transition: grid-template-rows 0.3s ease, margin-top 0.3s ease;
+}
+.msg-slot.on { grid-template-rows: 1fr; margin-top: 0; }
+.msg-slot-inner { overflow: hidden; min-height: 0; }
+
+.form.shake { animation: shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+@keyframes shake {
+  10%, 90% { transform: translateX(-1px); }
+  20%, 80% { transform: translateX(3px); }
+  30%, 50%, 70% { transform: translateX(-6px); }
+  40%, 60% { transform: translateX(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lead-ic, .tick, .msg-slot { transition: none; }
+  .form.shake { animation: none; }
+}
 
 .switch-link { text-align: center; margin: 0; padding: 4px 0; font-size: 0.95rem; color: var(--muted); }
 .switch-link a { color: var(--accent); font-weight: 600; text-decoration: none; }

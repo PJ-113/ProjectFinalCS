@@ -1,6 +1,6 @@
 <script setup>
-import { ref, computed, watch, onMounted } from "vue";
-import { MapPin, ChevronDown, RotateCw, ExternalLink, Info, Newspaper } from "@lucide/vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { MapPin, ChevronDown, RotateCw, ExternalLink, Info, Newspaper, Gauge, TriangleAlert, Flame, ShieldCheck } from "@lucide/vue";
 import { provinceState, selectProvince } from "../provinces";
 import ProvincePickerSheet from "../components/ProvincePickerSheet.vue";
 import { t, isEn, clock, provinceName } from "../i18n";
@@ -83,6 +83,10 @@ function titleParts(title, term) {
 }
 
 const CATEGORY_LABEL = { pm: "ค่าฝุ่น", warning: "คำเตือน", fire: "ไฟป่า/การเผา", measure: "มาตรการ" };
+const CATEGORY_ICON = { pm: Gauge, warning: TriangleAlert, fire: Flame, measure: ShieldCheck };
+
+// ข่าวที่ออกภายใน 24 ชั่วโมงติดป้าย "ใหม่"
+const FRESH_MS = 24 * 3600 * 1000;
 
 // ข่าววันนี้บอกเวลาแบบนับย้อน ("3 ชม.ที่แล้ว") ข่าววันอื่นบอกเวลา (และวันที่ ถ้าการ์ดไม่ได้อยู่ใต้หัววัน)
 function whenText(iso, withDay) {
@@ -109,6 +113,8 @@ const decorate = (it, withDay) => ({
   when: whenText(it.published_utc, withDay),
   category: it.category || "pm",
   categoryLabel: t(CATEGORY_LABEL[it.category] || CATEGORY_LABEL.pm),
+  categoryIcon: CATEGORY_ICON[it.category] || CATEGORY_ICON.pm,
+  fresh: Date.now() - new Date(it.published_utc).getTime() < FRESH_MS,
   parts: titleParts(it.title, it.province_terms?.[provinceState.selected]),
   otherProvinces: (it.provinces || []).filter((p) => p !== provinceState.selected).map(provinceLabelOf),
 });
@@ -135,6 +141,23 @@ const groups = computed(() => {
 });
 
 const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value) : ""));
+
+// กดการ์ดแล้วการ์ดยุบ ลูกศรมุมขวาพุ่งออก และแถบล่างบอกว่ากำลังเปิดเว็บต้นทาง (ลิงก์เปิดแท็บใหม่ตามปกติ ไม่ได้หน่วง)
+const openingToast = ref(false);
+let toastTimer = 0;
+function onCardClick(e) {
+  const el = e.currentTarget;
+  el.classList.remove("going");
+  void el.offsetWidth;
+  el.classList.add("going");
+  openingToast.value = true;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    openingToast.value = false;
+    el.classList.remove("going");
+  }, 1400);
+}
+onUnmounted(() => clearTimeout(toastTimer));
 </script>
 
 <template>
@@ -173,6 +196,9 @@ const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value
       </div>
 
       <div v-else class="stack">
+        <p v-if="!stale && fetchedClock" class="live-note">
+          <span class="live-dot" aria-hidden="true"></span>{{ t('อัปเดตล่าสุด {time}', { time: fetchedClock }) }}
+        </p>
         <p v-if="stale" class="stale-note">{{ t('ดึงข่าวล่าสุดไม่ได้ แสดงข่าวที่เก็บไว้เมื่อ {time}', { time: fetchedClock }) }}</p>
 
         <p v-if="provinceCount === 0" class="info-note">
@@ -189,12 +215,16 @@ const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value
             :href="it.link"
             target="_blank"
             rel="noopener noreferrer"
+            @click="onCardClick"
           >
             <div class="news-body">
               <div class="news-meta">
-                <span class="news-cat" :class="'cat-' + it.category">{{ it.categoryLabel }}</span>
+                <span class="news-cat" :class="'cat-' + it.category">
+                  <component :is="it.categoryIcon" :size="12" :stroke-width="2.4" aria-hidden="true" />{{ it.categoryLabel }}
+                </span>
                 <span class="news-source">{{ it.sourceLabel }}</span>
                 <span class="news-when">{{ it.when }}</span>
+                <span v-if="it.fresh" class="news-new">{{ t('ใหม่') }}</span>
               </div>
               <p class="news-title">
                 <template v-for="(p, i) in it.parts" :key="i"><strong v-if="p.hit" class="news-hit">{{ p.text }}</strong><template v-else>{{ p.text }}</template></template>
@@ -218,12 +248,16 @@ const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value
             :href="it.link"
             target="_blank"
             rel="noopener noreferrer"
+            @click="onCardClick"
           >
             <div class="news-body">
               <div class="news-meta">
-                <span class="news-cat" :class="'cat-' + it.category">{{ it.categoryLabel }}</span>
+                <span class="news-cat" :class="'cat-' + it.category">
+                  <component :is="it.categoryIcon" :size="12" :stroke-width="2.4" aria-hidden="true" />{{ it.categoryLabel }}
+                </span>
                 <span class="news-source">{{ it.sourceLabel }}</span>
                 <span class="news-when">{{ it.when }}</span>
+                <span v-if="it.fresh" class="news-new">{{ t('ใหม่') }}</span>
               </div>
               <p class="news-title">
                 <template v-for="(p, i) in it.parts" :key="i"><strong v-if="p.hit" class="news-hit">{{ p.text }}</strong><template v-else>{{ p.text }}</template></template>
@@ -241,6 +275,10 @@ const fetchedClock = computed(() => (fetchedAt.value ? thaiClock(fetchedAt.value
           <template v-if="fetchedClock">{{ t('อัปเดตล่าสุด {time}', { time: fetchedClock }) }}</template>
         </p>
       </div>
+    </div>
+
+    <div class="opening-toast" :class="{ on: openingToast }" role="status" aria-live="polite">
+      {{ openingToast ? t('กำลังเปิดข่าวที่เว็บต้นทาง') : '' }}
     </div>
 
     <ProvincePickerSheet
@@ -314,7 +352,36 @@ a.news-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .news-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .news-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 0.8rem; color: var(--muted); }
 .news-source { font-weight: 700; color: var(--ink); }
-.news-cat { font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.news-cat { display: inline-flex; align-items: center; gap: 4px; font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+/* ข่าวภายใน 24 ชม.: จุดแดงกะพริบช้าๆ + คำว่า ใหม่ */
+.news-new { display: inline-flex; align-items: center; gap: 5px; font-size: 0.7rem; font-weight: 800; color: #dc2626; }
+.news-new::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #dc2626; animation: news-blink 1.4s ease-in-out infinite; }
+@keyframes news-blink { 50% { opacity: 0.25; } }
+:root[data-theme="dark"] .news-new { color: #f87171; }
+:root[data-theme="dark"] .news-new::before { background: #f87171; }
+.live-note { display: flex; align-items: center; gap: 8px; margin: 0 4px; font-size: 0.8rem; color: var(--muted); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #16a34a; animation: news-ping 2s infinite; }
+@keyframes news-ping {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.5); }
+  70%, 100% { box-shadow: 0 0 0 7px rgba(22, 163, 74, 0); }
+}
+/* กดการ์ด: ยุบเล็กน้อย ขอบสว่าง ลูกศรพุ่งออกทางมุมขวาบน */
+a.news-card { transition: transform 0.15s ease, box-shadow 0.2s ease; }
+a.news-card:active { transform: scale(0.98); }
+a.news-card.going { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+a.news-card.going .news-ext { animation: news-fly 0.5s cubic-bezier(0.5, 0, 0.75, 0) forwards; }
+@keyframes news-fly { to { transform: translate(14px, -14px) scale(0.6); opacity: 0; } }
+.opening-toast {
+  position: fixed; left: 50%; bottom: calc(var(--app-bottom-offset) + 20px); z-index: 130; /* เหนือการ์ดชวนติดตั้งแอป (z 120) */
+  max-width: calc(100% - 32px); padding: 9px 16px; border-radius: 999px;
+  background: var(--ink); color: var(--card); font-size: 0.85rem; white-space: nowrap;
+  opacity: 0; transform: translate(-50%, 10px); pointer-events: none; transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.opening-toast.on { opacity: 1; transform: translate(-50%, 0); }
+@media (prefers-reduced-motion: reduce) {
+  .news-new::before, .live-dot, a.news-card.going .news-ext { animation: none; }
+  a.news-card, .opening-toast { transition: none; }
+}
 .cat-pm { background: var(--c-pm-bg); color: var(--c-pm-ink); }
 .cat-warning { background: var(--c-warning-bg); color: var(--c-warning-ink); }
 .cat-fire { background: var(--c-fire-bg); color: var(--c-fire-ink); }

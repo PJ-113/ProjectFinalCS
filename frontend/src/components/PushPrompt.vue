@@ -63,7 +63,7 @@ const provinceLabel = computed(() =>
     <BellOff :size="20" :stroke-width="2" class="push-icon" aria-hidden="true" />
     <div class="push-text">
       <p class="push-title">{{ t("การแจ้งเตือนถูกปิดไว้") }}</p>
-      <p class="push-sub">{{ t("ไปเปิดใน Settings ของอุปกรณ์ > การแจ้งเตือน ของแอปนี้") }}</p>
+      <p class="push-sub">{{ t("ไปเปิดในแอปการตั้งค่าของอุปกรณ์ > การแจ้งเตือน ของแอปนี้") }}</p>
     </div>
   </div>
 
