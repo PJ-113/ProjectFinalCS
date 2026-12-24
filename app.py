@@ -693,6 +693,24 @@ def login_required(view_func):
     return wrapper
 
 
+def admin_required(view_func):
+    """ให้เฉพาะผู้ใช้ role "admin" เรียก route นี้ได้ ตรวจที่ server ด้วย เพราะ route guard ของ Vue
+    กันได้แค่การเปิดหน้า ใครรู้ URL ก็เรียก API ตรงได้
+    ไม่ได้ล็อกอิน -> 401, session ชี้ไปผู้ใช้ที่ไม่มีแล้ว -> ล้าง session แล้ว 401, ไม่ใช่ admin -> 403"""
+    @wraps(view_func)
+    def wrapper(*args, **kwargs):
+        if "user_id" not in session:
+            return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
+        user = get_user_by_id(session["user_id"])
+        if user is None:
+            session.clear()
+            return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
+        if user["role"] != "admin":
+            return jsonify({"error": "ไม่มีสิทธิ์เข้าถึง"}), 403
+        return view_func(*args, **kwargs)
+    return wrapper
+
+
 # ===== Live data fetching (OpenAQ + Open-Meteo) =====
 
 class _CircuitBreaker:
@@ -3501,7 +3519,9 @@ def api_auth_register():
         if get_user_by_email(email) is not None:
             return jsonify({"error": "อีเมลนี้ถูกใช้งานแล้ว"}), 409
 
-        user_id = create_user(email, generate_password_hash(password), risk_group, age, home_province)
+        # ระบุ scrypt เอง ไม่พึ่งค่าเริ่มต้นของ Werkzeug (บน 3.1 ได้ scrypt:32768:8:1)
+        # check_password_hash อ่านวิธีจาก prefix ของ hash เอง hash ที่สร้างไว้ก่อนจึงยังตรวจผ่าน
+        user_id = create_user(email, generate_password_hash(password, method="scrypt"), risk_group, age, home_province)
         session.clear()
         session.permanent = True
         session["user_id"] = user_id
@@ -3640,7 +3660,7 @@ def api_auth_change_password():
         if len(new_password) < MIN_PASSWORD_LENGTH:
             return jsonify({"error": f"รหัสผ่านใหม่ต้องมีอย่างน้อย {MIN_PASSWORD_LENGTH} ตัวอักษร"}), 400
 
-        update_user_password(user["id"], generate_password_hash(new_password))
+        update_user_password(user["id"], generate_password_hash(new_password, method="scrypt"))
         return jsonify({"ok": True}), 200
     except Exception as e:
         return _server_error(e)
@@ -5271,6 +5291,7 @@ def paired_model_summary(rows, province):
 
 
 @app.route("/api/comparison", methods=["GET"])
+@admin_required
 def api_comparison():
     try:
         province = resolve_province_from_request()
@@ -5376,6 +5397,7 @@ def api_comparison():
 
 
 @app.route("/api/comparison/overview", methods=["GET"])
+@admin_required
 def api_comparison_overview():
     try:
         province = resolve_province_from_request()
