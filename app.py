@@ -448,7 +448,7 @@ def init_db():
         )
     """)
 
-    # NLG รายวัน สร้างวันละครั้งตอน 06:00 น. เวลาไทย
+    # NLG รายวัน สร้างวันละครั้งต่อจังหวัดต่อกลุ่มเสี่ยง ในรอบรายชั่วโมงแรกตั้งแต่ DAILY_NLG_START_HOUR (05:00 น. เวลาไทย)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS daily_nlg_log (
             id SERIAL PRIMARY KEY,
@@ -2834,13 +2834,22 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     return daily_avg_pm25, final_message, True
 
 
-def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_used):
+# ชั่วโมงแรก (เวลาไทย) ที่เริ่มสร้างสรุปของวันใหม่ ให้สรุปพร้อมก่อนคนออกไปออกกำลังกายหรือเดินทางตอนเช้า
+# ถ้าเร็วกว่านี้ ช่วง 24 ชม. ที่สรุปครอบคลุมจะเลยไปเป็นกลางดึกของคืนถัดไปมากขึ้น
+DAILY_NLG_START_HOUR = 5
 
+
+def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_used):
+    """สร้างสรุปวันนี้ของ (จังหวัด, กลุ่มเสี่ยง) ถ้าวันนี้ยังไม่มี แล้วทำฉบับ local ต่อถ้าเปิดไว้
+
+    คืนสถานะของฉบับหลัก: "generated" สร้างใหม่, "exists" มีอยู่แล้ว, "failed" สร้างไม่สำเร็จ,
+    "skipped" ยังไม่ถึง DAILY_NLG_START_HOUR"""
     thai_now = get_thai_now()
-    if thai_now.hour < 6:
-        return
+    if thai_now.hour < DAILY_NLG_START_HOUR:
+        return "skipped"
 
     date_thai = thai_now.strftime("%Y-%m-%d")
+    status = "exists"
     if get_daily_nlg_row(date_thai, risk_group, province) is None:
         try:
             nlg_inputs = {}
@@ -2851,15 +2860,42 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
             inserted = save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text,
                                           used_fallback, generated_at_utc, nlg_inputs=nlg_inputs)
             if inserted:
+                status = "generated"
                 print(f"[nlg-daily] generated for {date_thai} ({risk_group}, {province}): avg_pm25={daily_avg_pm25}, fallback={used_fallback}")
             else:
                 print(f"[nlg-daily] {date_thai} ({risk_group}, {province}) already saved by another request; kept the existing row")
         except Exception as e:
+            status = "failed"
             print(f"[nlg-daily] generation failed for {date_thai} ({risk_group}, {province}): {e}")
 
     # เริ่มหลังฉบับหลักสร้างเสร็จ (SHAP ของสองฉบับจะได้ไม่รันพร้อมกันในคำขอเดียว)
     if NLG_COMPARE_LOCAL and NLG_PROVIDER != "local":
         start_local_daily_nlg(forecast, feature_row, risk_group, province, model_used, thai_now, date_thai)
+    return status
+
+
+def generate_daily_nlg_all_groups(contexts):
+    """สร้างสรุปวันนี้ให้ครบทุกกลุ่มเสี่ยงของทุกจังหวัดใน contexts ผู้ใช้จะได้ไม่ต้องรอโมเดลภาษาตอนเปิดหน้าเว็บ
+
+    contexts มาจากงานรายชั่วโมง เฉพาะจังหวัดที่รอบนี้บันทึก log ได้ ค่าพยากรณ์และ feature เหมือนกันทุกกลุ่ม
+    ต่างกันแค่น้ำเสียงและคำแนะนำใน prompt ส่วนที่มีแถวแล้ว maybe_generate_daily_nlg() ข้ามเอง
+    กลุ่มหรือจังหวัดหนึ่งพังไม่กระทบตัวอื่น"""
+    if get_thai_now().hour < DAILY_NLG_START_HOUR:
+        return None
+    counts = {"generated": 0, "exists": 0, "failed": 0}
+    for ctx in contexts:
+        for risk_group in RISK_GROUP_THRESHOLD_OFFSET:
+            try:
+                status = maybe_generate_daily_nlg(ctx["forecast"], ctx["feature_row"], risk_group,
+                                                  ctx["province"], ctx["model_used"])
+            except Exception as e:
+                print(f"[nlg-daily] all-groups failed ({risk_group}, {ctx.get('province')}): {type(e).__name__}: {e}")
+                status = "failed"
+            if status in counts:
+                counts[status] += 1
+    print(f"[nlg-daily] รอบนี้: สร้างใหม่ {counts['generated']}, มีอยู่แล้ว {counts['exists']}, "
+          f"ล้มเหลว {counts['failed']} ({len(contexts)} จังหวัด)")
+    return counts
 
 
 def start_local_daily_nlg(forecast, feature_row, risk_group, province, model_used, thai_now, date_thai):
@@ -3167,7 +3203,9 @@ def build_live_feature_row(province):
     }
 
 
-def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
+def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป", nlg_sink=None):
+    """nlg_sink: list จากงานรายชั่วโมง ถ้าส่งมา ข้อมูลสำหรับสรุปวันนี้จะถูกเก็บลง list นี้แทนการสร้างทันที
+    งานรายชั่วโมงจะสร้างครบทุกกลุ่มหลังพยากรณ์ครบทุกจังหวัดแล้ว คำขอจากหน้าเว็บไม่ส่ง จึงสร้างทันทีเหมือนเดิม"""
     _t_req0 = time.perf_counter()
     # r2 กับ air4thai ใช้แค่ province ไม่ต้องรอ build_live_feature_row() ยิงไปก่อนเลย
     # พอโค้ดข้างล่างต้องใช้ ผลก็น่าจะเสร็จแล้ว
@@ -3256,7 +3294,11 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
     backfill_actuals(df_observed, province)
     if loggable:
         rep_model_used = forecast[REP_HORIZON_FOR_SHAP - 1]["model_used"]
-        maybe_generate_daily_nlg(forecast, X_now, risk_group, province, rep_model_used)
+        if nlg_sink is not None:
+            nlg_sink.append({"province": province, "forecast": forecast, "feature_row": X_now,
+                             "model_used": rep_model_used})
+        else:
+            maybe_generate_daily_nlg(forecast, X_now, risk_group, province, rep_model_used)
 
     best_time = find_best_time(forecast)
 
@@ -3405,12 +3447,19 @@ def log_target_latency(province, data_quality):
         pass  # telemetry ต้องไม่ทำให้งานรายชั่วโมงล้ม
 
 
+# นาทีของชั่วโมงที่งานรายชั่วโมงรัน ข้อมูล OpenAQ ของชั่วโมงล่าสุดมักยังไม่เข้าในครึ่งแรกของชั่วโมง
+# จาก log ความหน่วงจริง นาที 00-14 ยังไม่เข้าเกือบทุกครั้ง นาที 40-44 ยังไม่เข้าราว 3%
+SCHEDULER_MINUTE = 40
+
+
 def scheduled_forecast_job():
     summary = {"ok": 0, "stale": 0, "naive": 0, "imputed": 0, "input_fallback": 0, "failed": 0}
     prefetch_weather_all()
+    # สรุปวันนี้ทำหลังลูป การพยากรณ์และ push ของจังหวัดถัดไปจะได้ไม่ต้องรอโมเดลภาษา
+    nlg_sink = []
     for p in PROVINCE_REGISTRY:
         try:
-            result = get_forecast(province=p["province_en"])
+            result = get_forecast(province=p["province_en"], nlg_sink=nlg_sink)
             dq = result["data_quality"]
             log_target_latency(p["province_en"], dq)
             try:
@@ -3439,6 +3488,27 @@ def scheduled_forecast_job():
             print(f"[scheduler] auto forecast failed ({p['province_en']}): {e}")
         time.sleep(0.5)
     print(f"[scheduler] สรุปรอบนี้: {summary}")
+    try:
+        generate_daily_nlg_all_groups(nlg_sink)
+    except Exception as e:
+        print(f"[nlg-daily] all-groups step failed: {type(e).__name__}: {e}")
+
+
+def build_scheduler():
+    """สร้าง scheduler ของงานรายชั่วโมง (ยังไม่ start) รันทันทีหนึ่งรอบตอนเปิดแอป จากนั้นทุกชั่วโมงที่นาที SCHEDULER_MINUTE
+    coalesce: ถ้าพลาดหลายรอบ (เครื่องหลับ) รันแค่รอบเดียว, max_instances=1: รอบก่อนยังไม่จบก็ไม่ซ้อน"""
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(
+        scheduled_forecast_job,
+        "cron",
+        minute=SCHEDULER_MINUTE,
+        id="hourly_forecast",
+        next_run_time=pd.Timestamp.now(),
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=600,
+    )
+    return scheduler
 
 
 # ===== Flask routes =====
@@ -5544,16 +5614,9 @@ def api_comparison_overview():
 if __name__ == "__main__":
 
     if not DEBUG or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
-        scheduler = BackgroundScheduler()
-        scheduler.add_job(
-            scheduled_forecast_job,
-            "interval",
-            hours=1,
-            id="hourly_forecast",
-            next_run_time=pd.Timestamp.now(),
-        )
+        scheduler = build_scheduler()
         scheduler.start()
-        print("[scheduler] started - auto forecast every 1 hour")
+        print(f"[scheduler] started - auto forecast every hour at minute {SCHEDULER_MINUTE}")
         threading.Thread(target=warm_up_local_llm, name="local-llm-warmup", daemon=True).start()
 
     # ตั้ง PORT ผ่าน env var ได้ ใช้ตอนไล่ปัญหาแคช service worker บนมือถือ เปลี่ยน port ก็ได้ origin ใหม่ แคชใหม่
