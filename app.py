@@ -2183,7 +2183,7 @@ LOCAL_LLM_OPTIONS = {"temperature": 0.3, "seed": 42, "num_ctx": 8192, "num_predi
 LOCAL_LLM_KEEP_ALIVE = "24h"
 LOCAL_LLM_THINK = None
 
-NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261210.json")
+NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261226_v6.json")
 
 
 def _load_few_shot_examples(path):
@@ -2268,8 +2268,8 @@ _FACTOR_NARRATIVE_TH = {
     ("pm25_lag_6", "down"): "ข้อมูลค่าฝุ่นในช่วง 6 ชั่วโมงที่ผ่านมา",
     ("pm25_lag_12", "up"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
     ("pm25_lag_12", "down"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_24", "up"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับสูง",
-    ("pm25_lag_24", "down"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับต่ำ",
+    ("pm25_lag_24", "up"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับสูง",
+    ("pm25_lag_24", "down"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับต่ำ",
     ("pm25_roll_mean_6", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
     ("pm25_roll_mean_6", "down"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
     ("pm25_roll_mean_24", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุด",
@@ -2298,6 +2298,30 @@ _FACTOR_NARRATIVE_TH = {
 
 def _factor_narrative_th(feature_name, direction):
     return _FACTOR_NARRATIVE_TH.get((feature_name, direction), _feature_name_th(feature_name))
+
+
+# คำบรรยายปัจจัยในสรุปวันนี้ของวันแนวโน้มทรงตัว LLM ลอกบรรทัดปัจจัยแทบคำต่อคำ จึงใส่ผลไว้ในบรรทัดเลย
+# - ฝุ่นเมื่อวานเป็นเบาะแสว่าวันนี้น่าจะคล้ายกัน ไม่ใช่สาเหตุ ถ้าบรรยายแบบสาเหตุจะอ่านแปลก
+# - ปัจจัยฝั่งดันขึ้นบอกแค่สภาพ (เช่น "อากาศแห้ง") ถ้าไม่บอกผล LLM มักรวมเข้ากับฝั่งดันลง
+#   เป็น "อากาศแห้งและลมพัดแรงช่วยระบายฝุ่น" ซึ่งผิดทิศ ใช้คำว่าไม่ช่วยให้ลดลง ไม่บอกว่าทำให้สูงขึ้น
+#   เพราะแนวโน้มรวมทรงตัว
+# วันที่แนวโน้มขึ้นหรือลงไม่ใช้ เพราะ "จะไม่สูงขึ้น" จะขัดกับแนวโน้ม แผงปัจจัยรายชั่วโมงก็ไม่ใช้
+_FLAT_DAY_NARRATIVE_TH = {
+    ("pm25_lag_24", "up"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับสูง จึงคาดว่าวันนี้ฝุ่นจะยังไม่ลดลง",
+    ("pm25_lag_24", "down"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นก็อยู่ในระดับต่ำ จึงคาดว่าวันนี้ฝุ่นจะไม่สูงขึ้น",
+    ("humidity", "up"): "อากาศแห้ง ความชื้นต่ำ ไม่ช่วยให้ฝุ่นลดลง",
+    ("wind_speed", "up"): "ลมอ่อน อากาศนิ่ง ไม่ช่วยระบายฝุ่น",
+    ("fire_hotspot_count_100km_24h", "up"): "พบจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงจำนวนมาก ไม่ช่วยให้ฝุ่นลดลง",
+    ("nb_trend_12h", "up"): "ฝุ่นในจังหวัดใกล้เคียงกำลังเพิ่มขึ้น ไม่ช่วยให้ฝุ่นในพื้นที่ลดลง",
+    ("temp", "up"): "อากาศเย็น ไม่ช่วยให้ฝุ่นลดลง",
+}
+
+
+def _summary_factor_narrative(feature_name, direction, trend_direction=None):
+    """คำบรรยายปัจจัยที่ใส่ใน prompt สรุปวันนี้ วันแนวโน้มทรงตัวใช้ _FLAT_DAY_NARRATIVE_TH ก่อนถ้ามี"""
+    if trend_direction == "flat" and (feature_name, direction) in _FLAT_DAY_NARRATIVE_TH:
+        return _FLAT_DAY_NARRATIVE_TH[(feature_name, direction)]
+    return _factor_narrative_th(feature_name, direction)
 
 
 _USER_GROUP_TONE = {
@@ -2460,22 +2484,27 @@ def _factor_in_prompt(name, val):
     return _has_directional_narrative(name, _shap_direction(val))
 
 
-def _format_shap_factor_lines(shap_pairs, limit=3):
+# หัวข้อเดียวกันทุกแนวโน้ม ถ้าเปลี่ยนหัวข้อของวันทรงตัวเป็น "ไม่ลดลง/ไม่สูงขึ้น" LLM ลอกหัวข้อไปใส่ทุกข้อความ
+# อ่านแข็ง วันทรงตัวจึงคุมด้วยกฎใน _FACTOR_GROUP_RULE_FLAT และคำบรรยายใน _FLAT_DAY_NARRATIVE_TH แทน
+_FACTOR_SECTION_HEADERS = {
+    "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
+    "down": "ปัจจัยที่ช่วยให้ค่าฝุ่นที่พยากรณ์ต่ำลง:",
+}
+
+
+def _format_shap_factor_lines(shap_pairs, limit=3, trend_direction=None):
     """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง
-    ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง"""
+    ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง
+    trend_direction == "flat" ใช้คำบรรยายของวันทรงตัว"""
     top_factors = [(n, v) for n, v in _top_shap_factors(shap_pairs, limit) if _factor_in_prompt(n, v)]
     if not top_factors:
         return "- ไม่มีข้อมูลปัจจัยเพิ่มเติมสำหรับรอบนี้"
     sections = {"up": [], "down": []}
     for name, val in top_factors:
         direction = _shap_direction(val)
-        sections[direction].append(f"- {_factor_narrative_th(name, direction)}")
-    headers = {
-        "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
-        "down": "ปัจจัยที่ช่วยให้ค่าฝุ่นที่พยากรณ์ต่ำลง:",
-    }
+        sections[direction].append(f"- {_summary_factor_narrative(name, direction, trend_direction)}")
     return "\n".join(
-        headers[key] + "\n" + "\n".join(lines)
+        _FACTOR_SECTION_HEADERS[key] + "\n" + "\n".join(lines)
         for key, lines in sections.items() if lines
     )
 
@@ -2488,8 +2517,30 @@ def _trend_fact_th(trend):
     return f"มีแนวโน้ม{verb}ชัดเจนในช่วง{period}"
 
 
+_FACTOR_GROUP_RULE = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
+    "และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
+    "ถ้ามีทั้งสองกลุ่ม ให้บอกว่าอะไรทำให้ฝุ่นสูงขึ้นและอะไรช่วยให้ลดลง "
+)
+# วันทรงตัว: ค่าฝุ่นไม่ได้ขึ้นหรือลงจริง ถ้าเขียนว่าปัจจัยทำให้ฝุ่นสูงขึ้น ผู้อ่านจะเข้าใจว่าฝุ่นกำลังขึ้น
+# ให้อธิบายเป็นสภาพด้วยคำทั่วไปแทน, แยกสองกลุ่มด้วย "แต่/ส่วน" กันการรวมปัจจัยต่างกลุ่ม,
+# ห้าม "ไม่มีผล" เพราะ LLM เคยเขียนว่าปัจจัยฝั่งดันขึ้นไม่ส่งผลกระทบ, ห้าม "จาง" เพราะอ่านแล้วไม่เป็นธรรมชาติ
+_FACTOR_GROUP_RULE_FLAT = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าอากาศดี "
+    "และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าอากาศแย่ "
+    "แนวโน้มวันนี้ทรงตัว ค่าฝุ่นจึงไม่ได้สูงขึ้นหรือลดลงจริง ห้ามเขียนว่าปัจจัยใดทำให้ฝุ่นสูงขึ้น "
+    "เพิ่มขึ้น หรือลดลง ให้อธิบายปัจจัยเป็นสภาพที่เกิดขึ้นด้วยคำที่คนทั่วไปใช้ "
+    "เช่น ลมพัดแรงช่วยระบายฝุ่น หรืออากาศแห้งไม่ช่วยให้ฝุ่นลดลง ไม่ต้องลอกชื่อหัวข้อกลุ่มมาใส่ในข้อความ "
+    'ห้ามเขียนว่าปัจจัยใด "ไม่มีผล" หรือ "ไม่ส่งผลกระทบ" ถ้ามีทั้งสองกลุ่ม '
+    'ให้แยกปัจจัยสองกลุ่มด้วยคำว่า "แต่" หรือ "ส่วน" ห้ามรวมปัจจัยต่างกลุ่มไว้ในวลีเดียวกัน '
+    'ห้ามใช้คำว่า "จาง" '
+)
+
+
+
 def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ทั่วไป", trend=("flat", None)):
-    factor_lines = _format_shap_factor_lines(shap_pairs)
+    factor_lines = _format_shap_factor_lines(shap_pairs, trend_direction=trend[0])
+    factor_rule = _FACTOR_GROUP_RULE_FLAT if trend[0] == "flat" else _FACTOR_GROUP_RULE
     tone = _USER_GROUP_TONE.get(risk_group, _USER_GROUP_TONE["ทั่วไป"])
     action_hint = _action_hint_th(risk_group, status)
     trend_fact = _trend_fact_th(trend)
@@ -2506,9 +2557,7 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f"(2) สาเหตุหลักโดยอ้างอิงจากปัจจัยที่ให้มาข้างต้นเท่านั้น ห้ามเดาสาเหตุเอง "
         f"ห้ามระบุช่วงเวลาของวัน (เช่น ช่วงเช้า ช่วงบ่าย ช่วงเย็น กลางคืน) เว้นแต่ข้อเท็จจริงด้านบนระบุไว้ "
         f'ห้ามใช้คำว่า "สะสม" (เช่น "ฝุ่นสะสม" หรือ "ค่าฝุ่นที่สะสมมา") เพราะข้อมูลที่ให้ไม่ได้บอกว่าฝุ่นสะสมเพิ่มขึ้น '
-        f"ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
-        f"และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
-        f"ถ้ามีทั้งสองกลุ่ม ให้บอกว่าอะไรทำให้ฝุ่นสูงขึ้นและอะไรช่วยให้ลดลง "
+        f"{factor_rule}"
         f'ปัจจัยที่บอกเป็นสภาพ (เช่น มาก น้อย สูง ต่ำ แห้ง อ่อน) ให้เขียนเป็นสภาพตามนั้น ห้ามเปลี่ยนเป็นการเปลี่ยนแปลง '
         f'(เช่น "จุดความร้อนน้อย" ห้ามเขียนว่า "การเผาลดลง") '
         f'ตอนอธิบายปัจจัย ห้ามใช้คำว่า "แนวโน้ม" (ใช้คำนี้เฉพาะตอนพูดถึงแนวโน้มรวมของวันในส่วน (1)) '
@@ -2786,8 +2835,9 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     # ปัจจัยกลุ่มค่าฝุ่นย้อนหลังเก็บค่าของสมาชิกไว้ใน members ด้วย ย้อนดูได้ว่ารวมจากอะไร
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
-    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt และส่งเฉพาะปัจจัยที่บอกทิศได้ ใช้แยกแถวก่อนและหลังตอนวัดผล
-    details["factor_rules"] = "no_location+directional_only"
+    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt, ส่งเฉพาะปัจจัยที่บอกทิศได้, วันทรงตัวใช้กฎและคำบรรยายของวันทรงตัว
+    # (หัวข้อเดิม) ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+directional_only+flat_natural"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
@@ -2795,7 +2845,7 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
             "feature": name,
             "shap": round(float(val), 4),
             "direction": direction,
-            "narrative": _factor_narrative_th(name, direction),
+            "narrative": _summary_factor_narrative(name, direction, trend[0]),
             "in_prompt": _factor_in_prompt(name, val),
         }
         if name == _PM25_HISTORY_GROUP:
