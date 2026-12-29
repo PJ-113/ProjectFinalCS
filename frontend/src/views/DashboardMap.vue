@@ -300,6 +300,12 @@ const currentWeather = ref({ temp_c: null, humidity_pct: null, wind_speed_kmh: n
 const dailySummary = ref({ daily_avg_pm25: null, explanation: "", generated_at_th: null });
 // สรุปวันนี้ฉบับ Local LLM ไว้เทียบกับฉบับหลัก (null = backend ปิดการเทียบ)
 const dailySummaryLocal = ref(null);
+// สรุปวันนี้โหลดแยกจาก /api/forecast (สร้างครั้งแรกของวันต้องรอโมเดลภาษา) true = การ์ดย่อเหลือแถวหัว "กำลังเขียน"
+const summaryLoading = ref(false);
+// true หลังรอแล้วข้อความมาถึง เนื้อหาการ์ดจึงค่อยๆ ปรากฏ (โหลดปกติไม่มีแอนิเมชันนี้)
+const summaryRevealed = ref(false);
+// เพิ่มทุกครั้งที่โหลดจังหวัดใหม่ ผลของคำขอเก่าที่มาถึงทีหลังจะไม่ทับการ์ดของจังหวัดใหม่
+let summaryReqId = 0;
 // false = ซ่อนฉบับ Typhoon เหลือแต่ฉบับหลัก (backend ยังสร้างและเก็บต่อ) true = แสดงปุ่มสลับ
 const SHOW_LOCAL_SUMMARY = false;
 const localSummaryShown = computed(() => (SHOW_LOCAL_SUMMARY ? dailySummaryLocal.value : null));
@@ -1115,8 +1121,33 @@ const trendInfo = computed(() => {
 });
 
 
+// สรุปวันนี้ของจังหวัดนี้ยังไม่มี (/api/forecast ตอบ daily_summary_pending) ขอให้ backend สร้างแล้วรอผล
+// ล้มเหลวก็ปล่อยข้อความ "กำลังเตรียมข้อมูลสำหรับวันนี้" ไว้ เปิดหน้าใหม่ครั้งหน้าจะลองอีก
+async function loadDailySummary(province) {
+  const reqId = ++summaryReqId;
+  summaryLoading.value = dailySummary.value.used_fallback == null;
+  try {
+    const res = await fetch(`/api/forecast/daily_summary?province=${province}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (reqId !== summaryReqId || provinceState.selected !== province) return;
+    dailySummary.value = data.daily_summary || dailySummary.value;
+    dailySummaryLocal.value = data.daily_summary_local || null;
+  } catch (err) {
+    console.error("โหลดสรุปวันนี้ล้มเหลว:", err);
+  } finally {
+    if (reqId === summaryReqId) {
+      summaryRevealed.value = summaryLoading.value;
+      summaryLoading.value = false;
+    }
+  }
+}
+
 async function loadForecast() {
   state.value = "loading";
+  summaryReqId++;
+  summaryLoading.value = false;
+  summaryRevealed.value = false;
   heroReady = false;
   riskBannerCompact.value = false;
   riskBannerOpen.value = false;
@@ -1152,6 +1183,8 @@ async function loadForecast() {
     riskScoreConfig.value = data.risk_score_config || null;
     adviceConfig.value = data.advice_config || null;
     state.value = "content";
+    // ไม่ await: การ์ดอื่นแสดงได้เลย การ์ดสรุปวันนี้รอของตัวเอง
+    if (data.daily_summary_pending) loadDailySummary(provinceState.selected);
   } catch (err) {
     errorMessage.value = err.dataUnavailable ? err.message : "";
     state.value = "error";
@@ -1462,7 +1495,7 @@ defineExpose({ loadForecast });
           <DailyAdviceCard v-if="adviceIds" :ids="adviceIds" :risk-group="riskGroup" />
 
           <!-- สรุปวันนี้ -->
-          <section v-if="SHOW_EXTRA_CARDS" class="card">
+          <section v-if="SHOW_EXTRA_CARDS" class="card" :aria-busy="summaryLoading ? 'true' : null">
             <!-- แถวหัวการ์ด: ชื่อการ์ดชิดซ้าย ปุ่มสลับแหล่งสรุปชิดขวา (แสดงเมื่อ localSummaryShown มีค่า) -->
             <div class="summary-head">
               <div class="summary-eyebrow">
@@ -1473,7 +1506,11 @@ defineExpose({ loadForecast });
                 <!-- ตอนแสดงฉบับเดียว ป้ายข้อความสำรองอยู่แถวหัวการ์ด ตอนแสดงสองฉบับอยู่ใต้ค่าเฉลี่ยของแต่ละฉบับ -->
                 <span v-if="!localSummaryShown && dailySummary.used_fallback" class="summary-tag">{{ t('ข้อความสำรอง') }}</span>
               </div>
-              <div v-if="localSummaryShown" class="summary-switch" role="group" :aria-label="t('แหล่งที่สร้างสรุป')">
+              <!-- ระหว่างรอ backend สร้างสรุปครั้งแรกของวัน การ์ดย่อเหลือแถวหัว แล้วกางออกเมื่อข้อความมา การ์ดอื่นไม่ต้องรอ -->
+              <span v-if="summaryLoading" class="summary-writing" role="status">
+                {{ t('กำลังเขียน') }}<span class="writing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              </span>
+              <div v-else-if="localSummaryShown" class="summary-switch" role="group" :aria-label="t('แหล่งที่สร้างสรุป')">
                 <button
                   v-for="s in SUMMARY_SOURCES"
                   :key="s.id"
@@ -1483,6 +1520,7 @@ defineExpose({ loadForecast });
                 >{{ s.label }}</button>
               </div>
             </div>
+            <div v-if="!summaryLoading" :class="{ 'summary-reveal': summaryRevealed }">
             <div class="summary-value">
               {{ dailyAvgDisplay }}<span class="summary-unit"> {{ t('µg/m³ ค่าเฉลี่ยพยากรณ์ 24 ชม.') }}</span>
             </div>
@@ -1513,6 +1551,7 @@ defineExpose({ loadForecast });
               <Info :size="15" :stroke-width="2" aria-hidden="true" />
               <span>{{ t('คำแนะนำนี้เป็นข้อมูลประกอบการวางแผนกิจกรรม ไม่ใช่คำวินิจฉัยหรือคำแนะนำทางการแพทย์ ผู้มีโรคประจำตัวควรปฏิบัติตามคำแนะนำของบุคลากรทางการแพทย์') }}</span>
             </p>
+            </div>
           </section>
         </div>
 
@@ -1539,7 +1578,7 @@ defineExpose({ loadForecast });
                 <button
                   type="button"
                   class="lowest-chip"
-                  :aria-label="t('ฝุ่นต่ำสุด {time} · {pm} µg/m³', { time: (lowestIsTomorrow ? t('พรุ่งนี้') + ' ' : '') + clock(topBestTime.display_time), pm: topBestTime.pm25 })"
+                  :aria-label="t('ฝุ่นต่ำสุด {time} ค่า {pm} µg/m³', { time: (lowestIsTomorrow ? t('พรุ่งนี้') + ' ' : '') + clock(topBestTime.display_time), pm: topBestTime.pm25 })"
                   @click="jumpToLowest"
                 >
                   <span class="lowest-chip-dot"></span>
@@ -1609,7 +1648,7 @@ defineExpose({ loadForecast });
               <span class="scroll-hint">{{ t('ข้อมูลย้อนหลัง ← ตอนนี้ → พยากรณ์') }}</span>
             </div>
             <p v-if="SHOW_CHART_LEGEND" class="chart-caption">
-              {{ t('พื้นที่แรเงา = ช่วงเวลาที่ผ่านไปแล้ว (ค่าจริง ไม่ใช่พยากรณ์) · เส้นประตั้งตรงกลาง = เวลาปัจจุบัน ("ตอนนี้") · จุดบนเส้นที่ใหญ่กว่าจุดอื่น = ชั่วโมงที่กำลังดูอยู่') }}
+              {{ t('พื้นที่แรเงาคือช่วงเวลาที่ผ่านไปแล้ว (ค่าจริง ไม่ใช่พยากรณ์) เส้นประตั้งตรงกลางคือเวลาปัจจุบัน ("ตอนนี้") และจุดที่ใหญ่กว่าจุดอื่นคือชั่วโมงที่กำลังดูอยู่') }}
             </p>
             <div class="bar-detail" aria-live="polite">
               <template v-if="selectedPoint">
@@ -2457,6 +2496,15 @@ defineExpose({ loadForecast });
 .summary-source { padding: 10px 0 4px; }
 .summary-source-label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 6px; font-size: 0.8rem; color: var(--muted); }
 .summary-tag { padding: 1px 8px; border-radius: 999px; background: var(--line); color: var(--muted); font-size: 0.75rem; }
+/* ระหว่างรอสรุป: ป้าย "กำลังเขียน" ชิดขวาของแถวหัว จุดสามจุดกะพริบไล่กัน */
+.summary-writing { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 500; color: var(--accent); }
+.writing-dots { display: inline-flex; gap: 3px; }
+.writing-dots span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: writing-dot 1.2s ease-in-out infinite; }
+.writing-dots span:nth-child(2) { animation-delay: 0.15s; }
+.writing-dots span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes writing-dot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+.summary-reveal { animation: summary-reveal 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes summary-reveal { from { opacity: 0; transform: translateY(4px); } }
 
 /* โครงตอนโหลด ทำให้หน้าตาเหมือนการ์ดจริงแต่ละใบ (ไม่ใช่กรอบเปล่า) หน้าจะได้ไม่กระโดดตอนเปลี่ยนเป็นเนื้อหาจริง
    ความสูงรวมควรใกล้ของจริงที่สุด */
@@ -2516,6 +2564,7 @@ defineExpose({ loadForecast });
   .hero, .scale-marker, .bar, .bar-range-cap, .tile-fill { transition: none; }
   .wind-line { animation: none; }
   .skeleton { animation: none; }
+  .writing-dots span, .summary-reveal { animation: none; }
   .fade-enter-active, .fade-leave-active { transition: none; }
   .dq-toggle :deep(svg) { transition: none; }
 }

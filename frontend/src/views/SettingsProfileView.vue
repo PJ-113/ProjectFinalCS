@@ -1,18 +1,17 @@
 <script setup>
 import { computed, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { LocateFixed, Check, ChevronDown, ChevronLeft, TriangleAlert, Mail, Cake, MapPin } from '@lucide/vue'
+import { LocateFixed, ChevronDown, ChevronLeft, TriangleAlert, Mail, Lock, Cake, MapPin } from '@lucide/vue'
 import { authState, updateProfile } from '../auth'
 import { provinceState } from '../provinces'
 import ProvincePickerSheet from '../components/ProvincePickerSheet.vue'
 import RiskGroupCards from '../components/RiskGroupCards.vue'
-import { EMAIL_LOOKS_VALID, RISK_GROUP_INFO, wait } from '../authForm'
+import { RISK_GROUP_INFO, wait } from '../authForm'
 import { t, provinceName } from '../i18n'
 
 const FAR_THRESHOLD_KM = 200
 // ค้างแถบบันทึกสีเขียว "บันทึกแล้ว" ไว้ก่อนแถบเลื่อนหายไป
 const SAVED_HOLD_MS = 1400
 
-const email = ref('')
 const riskGroup = ref('ทั่วไป')
 const age = ref('')
 const homeProvince = ref('')
@@ -26,7 +25,6 @@ const pickerOpen = ref(false)
 function resetForm() {
   const u = authState.user
   if (!u) return
-  email.value = u.email
   riskGroup.value = u.risk_group
   age.value = u.age ?? ''
   homeProvince.value = u.home_province || ''
@@ -36,15 +34,13 @@ watchEffect(resetForm)
 const homeProvinceName = computed(
   () => provinceName(provinceState.list.find((p) => p.province_en === homeProvince.value)),
 )
-const emailOk = computed(() => EMAIL_LOOKS_VALID.test(email.value.trim()))
-const avatarLetter = computed(() => (email.value || authState.user?.email || '?').charAt(0).toUpperCase())
+const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toUpperCase())
 
 // มีค่าที่ต่างจากที่บันทึกไว้ไหม: แถบบันทึกลอยขึ้นมาเฉพาะตอนนี้ แก้กลับเป็นค่าเดิมแถบก็หายเอง
 const dirty = computed(() => {
   const u = authState.user
   if (!u) return false
-  return email.value !== u.email
-    || riskGroup.value !== u.risk_group
+  return riskGroup.value !== u.risk_group
     || String(age.value ?? '') !== String(u.age ?? '')
     || homeProvince.value !== (u.home_province || '')
 })
@@ -71,7 +67,6 @@ async function handleSaveProfile() {
   saveState.value = 'loading'
   try {
     await updateProfile({
-      email: email.value,
       risk_group: riskGroup.value,
       age: age.value ? Number(age.value) : null,
       home_province: homeProvince.value || null,
@@ -154,7 +149,7 @@ function handleUseLocation() {
           <span class="profile-badge"><component :is="RISK_GROUP_INFO[riskGroup]?.icon" :size="13" :stroke-width="2.2" /></span>
         </span>
         <span class="profile-head-text">
-          <span class="profile-email">{{ email || authState.user?.email }}</span>
+          <span class="profile-email">{{ authState.user?.email }}</span>
           <span class="profile-chips">
             <span :key="'g' + groupBump" class="profile-chip" :class="{ bump: groupBump > 0 }">
               <component :is="RISK_GROUP_INFO[riskGroup]?.icon" :size="12" :stroke-width="2.2" aria-hidden="true" />{{ t('กลุ่ม{group}', { group: t(riskGroup) }) }}
@@ -167,14 +162,15 @@ function handleUseLocation() {
       </section>
 
       <form class="card form" :class="{ shake: shaking }" @submit.prevent="handleSaveProfile" @animationend="shaking = false">
-        <label class="field">
+        <!-- อีเมลเป็นชื่อที่ใช้เข้าสู่ระบบ แสดงอย่างเดียว ไม่ใช่ช่องกรอก -->
+        <div class="field">
           <span class="field-label">{{ t('อีเมล') }}</span>
-          <span class="iw">
-            <Mail class="lead-ic" :size="18" :stroke-width="2" aria-hidden="true" />
-            <input v-model="email" type="email" required autocomplete="email" />
-            <span class="tick" :class="{ on: emailOk }" aria-hidden="true"><Check :size="14" :stroke-width="3" /></span>
-          </span>
-        </label>
+          <div class="static-field">
+            <Mail class="static-ic" :size="18" :stroke-width="2" aria-hidden="true" />
+            <span class="static-text">{{ authState.user?.email }}</span>
+            <Lock class="static-ic" :size="16" :stroke-width="2" aria-hidden="true" />
+          </div>
+        </div>
 
         <div class="field">
           <span class="field-label">{{ t('กลุ่มความเสี่ยง') }}</span>
@@ -391,12 +387,13 @@ input:focus-visible,
   transition: color 0.2s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 .iw:focus-within .lead-ic { color: var(--accent); transform: translateY(-50%) scale(1.15); }
-.tick {
-  position: absolute; right: 14px; top: 50%; width: 24px; height: 24px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--success-bg); color: var(--success-ink);
-  transform: translateY(-50%) scale(0); transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1); pointer-events: none;
+/* อีเมล: แถวอ่านอย่างเดียว ขนาดเท่าช่องกรอกแต่พื้นจางลงและไม่มีกรอบ จะได้ไม่ดูเหมือนแตะแก้ได้ */
+.static-field {
+  min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+  border-radius: 14px; background: var(--track); color: var(--ink);
 }
-.tick.on { transform: translateY(-50%) scale(1); }
+.static-text { flex: 1; min-width: 0; font-size: 1rem; overflow-wrap: anywhere; user-select: text; }
+.static-ic { flex-shrink: 0; color: var(--muted); }
 .field-btn-ic { color: var(--muted); flex-shrink: 0; }
 .field-btn-text { flex: 1; min-width: 0; margin-left: 4px; }
 /* "ใช้ตำแหน่งปัจจุบัน" เลือกจังหวัดให้: ช่องกะพริบสีฟ้า หมุดตกลงมา */
@@ -458,7 +455,7 @@ input:focus-visible,
 @keyframes draw { to { stroke-dashoffset: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .lead-ic, .tick, .msg-slot, .save-bar { transition: none; }
+  .lead-ic, .msg-slot, .save-bar { transition: none; }
   .profile-chip.bump, .field-btn.flash, .field-btn.flash .field-btn-ic, .form.shake,
   .pill-btn.busy .radar::before, .pill-btn.busy .radar::after { animation: none; }
   .save-check path { animation: none; stroke-dashoffset: 0; }

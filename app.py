@@ -663,12 +663,12 @@ def create_user(email, password_hash, risk_group, age, home_province=None):
     return user_id
 
 
-def update_user_profile(user_id, email, risk_group, age, home_province=None):
+def update_user_profile(user_id, risk_group, age, home_province=None):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
-        "UPDATE users SET email = %s, risk_group = %s, age = %s, home_province = %s WHERE id = %s",
-        (email, risk_group, age, home_province, user_id),
+        "UPDATE users SET risk_group = %s, age = %s, home_province = %s WHERE id = %s",
+        (risk_group, age, home_province, user_id),
     )
     conn.commit()
     cur.close()
@@ -2372,6 +2372,21 @@ def _action_hint_th(risk_group, status):
     return _RISK_GROUP_ACTION_HINTS.get((risk_group, status), "")
 
 
+# ระดับปานกลาง (25.1-37.5) อยู่เหนือเกณฑ์แจ้งเตือนของกลุ่มเสี่ยง (25.0) ทั้งช่วง กราฟรายชั่วโมงจึงขึ้นป้าย "เสี่ยง"
+# แต่ชื่อระดับตามประกาศ คพ. เป็นชื่อเดียวกันทุกกลุ่ม ถ้าสรุปบอกแค่ "ปานกลาง" จะอ่านเหมือนขัดกับกราฟ
+# จึงให้สรุปของกลุ่มเสี่ยงบอกเพิ่มหนึ่งประโยคว่าระดับนี้ควรระวังแล้วสำหรับกลุ่มนี้ โดยไม่เปลี่ยนชื่อระดับ
+_AT_RISK_GROUP_LABEL_TH = {"เด็ก-ผู้สูงอายุ": "เด็กและผู้สูงอายุ", "มีโรคประจำตัว": "ผู้มีโรคประจำตัว"}
+
+
+def _at_risk_caution_rule_th(risk_group, status, daily_avg_pm25):
+    label = _AT_RISK_GROUP_LABEL_TH.get(risk_group)
+    if label is None or status != "ปานกลาง" or daily_avg_pm25 <= effective_threshold_for(risk_group):
+        return ""
+    return (f'ผู้อ่านเป็น{label} ฝุ่นระดับนี้ถือว่าควรระวังแล้วสำหรับกลุ่มนี้ แม้ชื่อระดับจะเป็นปานกลาง '
+            f'ในส่วน (3) ให้เริ่มด้วยประโยคสั้นๆ ทำนอง "สำหรับ{label} ระดับนี้ถือว่าควรระวังแล้ว" แล้วจึงให้คำแนะนำ '
+            f'ห้ามเปลี่ยนชื่อระดับในส่วน (1) ')
+
+
 # การ์ด "คำแนะนำวันนี้" หน้าแรก แสดงวิธีป้องกันตัว 0-4 ข้อตามกลุ่มเสี่ยงและระดับฝุ่น
 # ไม่มีเรื่องออกแรงหรือเวลาที่เหมาะ เพราะอยู่ในการ์ดความเสี่ยงตามกิจกรรมแล้ว
 # ส่งไปแค่ id ส่วนข้อความ ภาพ และคำแปลอยู่ใน DailyAdviceCard.vue เพราะต้องสลับภาษาได้
@@ -2543,6 +2558,7 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
     factor_rule = _FACTOR_GROUP_RULE_FLAT if trend[0] == "flat" else _FACTOR_GROUP_RULE
     tone = _USER_GROUP_TONE.get(risk_group, _USER_GROUP_TONE["ทั่วไป"])
     action_hint = _action_hint_th(risk_group, status)
+    caution_rule = _at_risk_caution_rule_th(risk_group, status, daily_avg_pm25)
     trend_fact = _trend_fact_th(trend)
 
     return (
@@ -2561,6 +2577,7 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f'ปัจจัยที่บอกเป็นสภาพ (เช่น มาก น้อย สูง ต่ำ แห้ง อ่อน) ให้เขียนเป็นสภาพตามนั้น ห้ามเปลี่ยนเป็นการเปลี่ยนแปลง '
         f'(เช่น "จุดความร้อนน้อย" ห้ามเขียนว่า "การเผาลดลง") '
         f'ตอนอธิบายปัจจัย ห้ามใช้คำว่า "แนวโน้ม" (ใช้คำนี้เฉพาะตอนพูดถึงแนวโน้มรวมของวันในส่วน (1)) '
+        f"{caution_rule}"
         f"(3) คำแนะนำโดย{tone} "
         f'ต้องใช้คำว่า "{status}" ตรงๆ ในส่วน (1) อย่างน้อยหนึ่งครั้งเสมอ (เช่น "อยู่ในระดับ{status}") '
         f'แม้จะเป็นคำยาวหรือฟังดูเป็นทางการก็ตาม ห้ามเลี่ยงไปใช้คำอื่นแทนทั้งหมด '
@@ -2836,8 +2853,8 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
     # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt, ส่งเฉพาะปัจจัยที่บอกทิศได้, วันทรงตัวใช้กฎและคำบรรยายของวันทรงตัว
-    # (หัวข้อเดิม) ใช้แยกแถวก่อนและหลังตอนวัดผล
-    details["factor_rules"] = "no_location+directional_only+flat_natural"
+    # (หัวข้อเดิม), กลุ่มเสี่ยงที่ระดับปานกลางได้กติกาบอกว่าควรระวังแล้ว ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+directional_only+flat_natural+at_risk_caution"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
@@ -3025,6 +3042,51 @@ def get_today_daily_nlg(risk_group, province, table="daily_nlg_log"):
         "used_fallback": row["used_fallback"],
         "generated_at_th": _daily_nlg_time_th(row.get("generated_at_utc")),
     }
+
+
+def _daily_summary_payload(risk_group, province):
+    """สรุปวันนี้ทั้งฉบับหลักและฉบับ local รูปแบบเดียวกันใน /api/forecast และ /api/forecast/daily_summary"""
+    return {
+        "daily_summary": get_today_daily_nlg(risk_group, province),
+        # ฉบับ local ไว้เทียบ (None ถ้าปิด NLG_COMPARE_LOCAL)
+        "daily_summary_local": (dict(get_today_daily_nlg(risk_group, province, table=NLG_LOCAL_TABLE),
+                                     model=LOCAL_LLM_MODEL)
+                                if NLG_COMPARE_LOCAL else None),
+    }
+
+
+def _daily_summary_missing(summary):
+    """True ถ้าเป็นข้อความรอของ get_today_daily_nlg() คือยังไม่มีแถว (แถวจริงมี used_fallback เป็น bool เสมอ)"""
+    return summary is None or summary.get("used_fallback") is None
+
+
+# context ล่าสุดของแต่ละจังหวัด (ค่าพยากรณ์ feature และโมเดลตัวแทน) ที่ /api/forecast เก็บไว้
+# ให้ /api/forecast/daily_summary สร้างสรุปวันนี้ต่อ มีเฉพาะรอบที่บันทึก log ได้ เพราะ get_forecast() ใส่ลง sink เฉพาะรอบนั้น
+_DAILY_NLG_CONTEXT = {}
+_DAILY_NLG_CONTEXT_LOCK = threading.Lock()
+DAILY_NLG_CONTEXT_MAX_AGE_S = 2 * 3600  # /api/forecast เขียนทับทุกครั้งที่เปิดหน้าเว็บ ถ้าเก่ากว่านี้ไม่ใช้
+
+
+def _remember_daily_nlg_context(ctx):
+    with _DAILY_NLG_CONTEXT_LOCK:
+        _DAILY_NLG_CONTEXT[ctx["province"]] = (time.monotonic(), ctx)
+
+
+def _recent_daily_nlg_context(province):
+    with _DAILY_NLG_CONTEXT_LOCK:
+        item = _DAILY_NLG_CONTEXT.get(province)
+    if item is None or time.monotonic() - item[0] > DAILY_NLG_CONTEXT_MAX_AGE_S:
+        return None
+    return item[1]
+
+
+def daily_summary_pending(nlg_sink, payload):
+    """หน้าเว็บควรเรียก /api/forecast/daily_summary ต่อไหม: รอบนี้สร้างสรุปได้ ถึงเวลาเริ่มแล้ว และยังขาดบางฉบับ"""
+    if not nlg_sink or get_thai_now().hour < DAILY_NLG_START_HOUR:
+        return False
+    if _daily_summary_missing(payload.get("daily_summary")):
+        return True
+    return bool(NLG_COMPARE_LOCAL) and _daily_summary_missing(payload.get("daily_summary_local"))
 
 
 MIN_LIVE_FOR_SUMMARY = 5
@@ -3254,8 +3316,9 @@ def build_live_feature_row(province):
 
 
 def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป", nlg_sink=None):
-    """nlg_sink: list จากงานรายชั่วโมง ถ้าส่งมา ข้อมูลสำหรับสรุปวันนี้จะถูกเก็บลง list นี้แทนการสร้างทันที
-    งานรายชั่วโมงจะสร้างครบทุกกลุ่มหลังพยากรณ์ครบทุกจังหวัดแล้ว คำขอจากหน้าเว็บไม่ส่ง จึงสร้างทันทีเหมือนเดิม"""
+    """nlg_sink: list ถ้าส่งมา ข้อมูลสำหรับสรุปวันนี้จะถูกเก็บลง list นี้แทนการสร้างทันที
+    งานรายชั่วโมงสร้างครบทุกกลุ่มหลังพยากรณ์ครบทุกจังหวัด ส่วน /api/forecast เก็บไว้ให้ /api/forecast/daily_summary
+    สร้างต่อ หน้าเว็บจะได้ไม่ต้องรอโมเดลภาษา ถ้าไม่ส่งจะสร้างทันทีในคำขอนี้"""
     _t_req0 = time.perf_counter()
     # r2 กับ air4thai ใช้แค่ province ไม่ต้องรอ build_live_feature_row() ยิงไปก่อนเลย
     # พอโค้ดข้างล่างต้องใช้ ผลก็น่าจะเสร็จแล้ว
@@ -3439,11 +3502,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป", nlg
                 "neighbors_used": imputed_info["neighbors_used"],
             },
         },
-        "daily_summary": get_today_daily_nlg(risk_group, province),
-        # ฉบับ local ไว้เทียบ (None ถ้าปิด NLG_COMPARE_LOCAL)
-        "daily_summary_local": (dict(get_today_daily_nlg(risk_group, province, table=NLG_LOCAL_TABLE),
-                                     model=LOCAL_LLM_MODEL)
-                                if NLG_COMPARE_LOCAL else None),
+        **_daily_summary_payload(risk_group, province),
         "risk_group": risk_group,
         "risk_score_config": {
             "risk_group_offset": RISK_GROUP_THRESHOLD_OFFSET.get(risk_group, 0.0),
@@ -3734,13 +3793,14 @@ def api_auth_update_profile():
             return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
 
         data = request.get_json(silent=True) or {}
-        email = str(data.get("email", current["email"])).strip().lower()
+        # อีเมลเป็นชื่อที่ใช้ล็อกอิน ระบบไม่มีการยืนยันอีเมลหรือกู้รหัสผ่าน ถ้าพิมพ์ผิดจะล็อกอินไม่ได้อีก
+        # จึงเปลี่ยนไม่ได้ ส่งอีเมลเดิมมาได้ (เทียบแบบไม่สนตัวพิมพ์และช่องว่าง) แต่ถ้าต่างจากเดิมตอบ 400
+        if "email" in data and str(data["email"]).strip().lower() != current["email"]:
+            return jsonify({"error": "เปลี่ยนอีเมลไม่ได้"}), 400
         risk_group = data.get("risk_group", current["risk_group"])
         age = data.get("age", current["age"])
         home_province = data.get("home_province", current["home_province"]) or None  # "" -> None (ล้างค่า)
 
-        if not _EMAIL_RE.match(email):
-            return jsonify({"error": "รูปแบบอีเมลไม่ถูกต้อง"}), 400
         if risk_group not in VALID_RISK_GROUPS:
             return jsonify({"error": "risk_group ไม่ถูกต้อง"}), 400
         if home_province is not None and home_province not in PROVINCES_BY_SLUG:
@@ -3753,11 +3813,7 @@ def api_auth_update_profile():
             if not 1 <= age <= 120:
                 return jsonify({"error": "age ต้องอยู่ระหว่าง 1-120"}), 400
 
-        existing = get_user_by_email(email)
-        if existing is not None and existing["id"] != session["user_id"]:
-            return jsonify({"error": "อีเมลนี้ถูกใช้งานแล้ว"}), 409
-
-        update_user_profile(session["user_id"], email, risk_group, age, home_province)
+        update_user_profile(session["user_id"], risk_group, age, home_province)
         old_home = current["home_province"]
         if old_home and home_province and home_province != old_home:
             move_push_subscriptions_with_home(session["user_id"], old_home, home_province)
@@ -4437,13 +4493,37 @@ def api_provinces_overview():
 def api_forecast():
     try:
         province = resolve_province_from_request()
-        result = get_forecast(province, resolve_risk_group_from_session())
+        # ไม่สร้างสรุปวันนี้ในคำขอนี้ (รอโมเดลภาษานาน) เก็บ context ไว้ หน้าเว็บเรียก /api/forecast/daily_summary ต่อเอง
+        nlg_sink = []
+        result = get_forecast(province, resolve_risk_group_from_session(), nlg_sink=nlg_sink)
+        if nlg_sink:
+            _remember_daily_nlg_context(nlg_sink[0])
+        result["daily_summary_pending"] = daily_summary_pending(nlg_sink, result)
         log_target_latency(province, result["data_quality"])
         return jsonify(result)
     except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except DataUnavailableError as e:
         return jsonify({"error": str(e), "data_unavailable": True}), 503
+    except Exception as e:
+        return _server_error(e)
+
+
+@app.route("/api/forecast/daily_summary", methods=["GET"])
+def api_forecast_daily_summary():
+    """สรุปวันนี้ของจังหวัดและกลุ่มเสี่ยงของผู้ใช้ ถ้ายังไม่มีจะสร้างก่อนตอบ (รอโมเดลภาษา)
+
+    ใช้ context ที่ /api/forecast เก็บไว้ ถ้าไม่มีหรือเก่าเกินจะไม่สร้าง คืนเท่าที่มีใน DB
+    (รอบที่ข้อมูลเก่าหรือเป็นค่าประมาณไม่มี context จึงไม่สร้างสรุปจากรอบนั้น)"""
+    try:
+        province = resolve_province_from_request()
+        risk_group = resolve_risk_group_from_session()
+        ctx = _recent_daily_nlg_context(province)
+        if ctx is not None:
+            maybe_generate_daily_nlg(ctx["forecast"], ctx["feature_row"], risk_group, province, ctx["model_used"])
+        return jsonify(_daily_summary_payload(risk_group, province))
+    except InvalidRequestError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         return _server_error(e)
 

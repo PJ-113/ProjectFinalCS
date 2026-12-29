@@ -608,7 +608,7 @@ const mini = computed(() => {
           <div class="rank-head">
             <h2>{{ t('อันดับค่าฝุ่นเฉลี่ย {n} วัน', { n: rangeDays }) }}</h2>
             <span class="rank-sub">
-              <span class="rank-sub-total">{{ t('{total} จังหวัดภาคอีสาน', { total: rankRows.length }) }}<template v-if="myRank"> · </template></span><template v-if="myRank">{{ t('{name}อันดับ {r}', { name: provinceLabel, r: myRank }) }}</template>
+              <span class="rank-sub-total">{{ t('{total} จังหวัดภาคอีสาน', { total: rankRows.length }) }}</span><template v-if="myRank">{{ t('{name}อันดับ {r}', { name: provinceLabel, r: myRank }) }}</template>
             </span>
           </div>
           <!-- TransitionGroup เลื่อนแถวไปอันดับใหม่ตอนเปลี่ยนช่วงวัน (FLIP ผ่าน .rank-move) -->
@@ -833,6 +833,7 @@ circle.faded { opacity: 0.5; }
 .rank-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 10px; }
 .rank-sub { margin-left: auto; font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
 /* จอแคบ ซ่อน "20 จังหวัดภาคอีสาน" ให้ "…อันดับ N" อยู่แถวเดียวกับหัวข้อได้ (จำนวนจังหวัดมีบนปุ่มดูทั้งหมดอยู่แล้ว) */
+.rank-sub-total { margin-right: 0.6em; }
 @media (max-width: 480px) { .rank-sub-total { display: none; } }
 .rank { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .rank-row {

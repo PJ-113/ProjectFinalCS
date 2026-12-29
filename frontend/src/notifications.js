@@ -152,7 +152,7 @@ export function buildStationSilenceMessage(staleHours) {
 
 let _fetchPromise = null
 
-// /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล บางทีก็เรียก LLM)
+// /api/forecast ทำงานหนัก (เรียก API ข้างนอก รันโมเดล) สรุปวันนี้ที่ต้องรอ LLM แยกไปอยู่ที่ /api/forecast/daily_summary
 // จึงเก็บ promise ไว้ใช้ร่วมกัน กันยิงซ้ำตอน AppHeader กับหน้าพยากรณ์ mount พร้อมกัน
 // จังหวัดที่กระดิ่งเฝ้าผ่าน /api/notifications/status (home_province ของผู้ใช้) null = เฝ้าจังหวัดที่เปิดดูอยู่
 // fetchForecast() ถูกเรียกทุกครั้งที่หน้าแรกโหลดจังหวัดที่เปิดดู ห้ามเขียนทับ notificationState
