@@ -2183,7 +2183,7 @@ LOCAL_LLM_OPTIONS = {"temperature": 0.3, "seed": 42, "num_ctx": 8192, "num_predi
 LOCAL_LLM_KEEP_ALIVE = "24h"
 LOCAL_LLM_THINK = None
 
-NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261226_v6.json")
+NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261230_v9.json")
 
 
 def _load_few_shot_examples(path):
@@ -2550,12 +2550,31 @@ _FACTOR_GROUP_RULE_FLAT = (
     'ให้แยกปัจจัยสองกลุ่มด้วยคำว่า "แต่" หรือ "ส่วน" ห้ามรวมปัจจัยต่างกลุ่มไว้ในวลีเดียวกัน '
     'ห้ามใช้คำว่า "จาง" '
 )
+# วันที่แนวโน้มลดลงแต่ปัจจัยที่ส่งไปดันค่าขึ้นทั้งหมด: ทิศของปัจจัยเทียบกับค่าเฉลี่ยของโมเดล ไม่ได้เทียบตามเวลา
+# ปัจจัยพวกนี้จึงอธิบายว่าทำไมฝุ่นยังอยู่ในระดับนี้ ไม่ใช่สาเหตุที่ลดลง ถ้าใช้กฎปกติ LLM เขียนว่า
+# "แนวโน้มลดลง เนื่องจากฝุ่นในจังหวัดใกล้เคียงเพิ่มขึ้น" เกือบทุกข้อความ กฎอย่างเดียวไม่พอ ต้องมีรูปประโยคให้ด้วย
+_FACTOR_GROUP_RULE_DOWN_ALL_UP = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: แนวโน้มวันนี้ลดลง แต่ปัจจัยที่ให้มาทั้งหมดเป็นปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น "
+    "ปัจจัยเหล่านี้อธิบายว่าทำไมฝุ่นยังอยู่ในระดับนี้ ไม่ได้เป็นสาเหตุที่ฝุ่นลดลง "
+    "ห้ามเขียนต่อจากแนวโน้มว่าลดลงเพราะ เนื่องจาก หรือเกิดจากปัจจัยเหล่านี้ และห้ามเขียนว่าค่าฝุ่นสูงขึ้น "
+    "ไม่ต้องลอกชื่อหัวข้อกลุ่มมาใส่ในข้อความ "
+    'ให้เชื่อมปัจจัยกับแนวโน้มด้วยคำว่า "แต่" ตามแบบนี้ '
+    '"…และมีแนวโน้มลดลงชัดเจนในช่วง… แต่ฝุ่นยังอยู่ในระดับนี้เพราะ…" '
+)
 
+
+def _factor_group_rule_for(shap_pairs, trend_direction):
+    if trend_direction == "flat":
+        return _FACTOR_GROUP_RULE_FLAT
+    sent = [v for n, v in _top_shap_factors(shap_pairs) if _factor_in_prompt(n, v)]
+    if trend_direction == "down" and sent and all(_shap_direction(v) == "up" for v in sent):
+        return _FACTOR_GROUP_RULE_DOWN_ALL_UP
+    return _FACTOR_GROUP_RULE
 
 
 def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ทั่วไป", trend=("flat", None)):
     factor_lines = _format_shap_factor_lines(shap_pairs, trend_direction=trend[0])
-    factor_rule = _FACTOR_GROUP_RULE_FLAT if trend[0] == "flat" else _FACTOR_GROUP_RULE
+    factor_rule = _factor_group_rule_for(shap_pairs, trend[0])
     tone = _USER_GROUP_TONE.get(risk_group, _USER_GROUP_TONE["ทั่วไป"])
     action_hint = _action_hint_th(risk_group, status)
     caution_rule = _at_risk_caution_rule_th(risk_group, status, daily_avg_pm25)
@@ -2853,8 +2872,9 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
     # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt, ส่งเฉพาะปัจจัยที่บอกทิศได้, วันทรงตัวใช้กฎและคำบรรยายของวันทรงตัว
-    # (หัวข้อเดิม), กลุ่มเสี่ยงที่ระดับปานกลางได้กติกาบอกว่าควรระวังแล้ว ใช้แยกแถวก่อนและหลังตอนวัดผล
-    details["factor_rules"] = "no_location+directional_only+flat_natural+at_risk_caution"
+    # (หัวข้อเดิม), กลุ่มเสี่ยงที่ระดับปานกลางได้กติกาบอกว่าควรระวังแล้ว, วันแนวโน้มลดลงที่ปัจจัยดันขึ้นทั้งหมด
+    # ใช้กฎ _FACTOR_GROUP_RULE_DOWN_ALL_UP ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+directional_only+flat_natural+at_risk_caution+down_all_up"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
