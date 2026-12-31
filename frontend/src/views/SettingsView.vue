@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChevronRight, Lock, LogOut, Bell, BellOff, User, MapPin, Info } from '@lucide/vue'
 import { authState, logout } from '../auth'
@@ -8,6 +8,7 @@ import { themeState, setTheme } from '../theme'
 import { usePushStatus } from '../pushStatus'
 import ProvincePickerSheet from '../components/ProvincePickerSheet.vue'
 import { t, localeState, setLocale, provinceName } from '../i18n'
+import { RISK_GROUP_INFO } from '../authForm'
 
 // หน้าตั้งค่า เปิดได้โดยไม่ต้อง login เพราะคนที่ไม่ได้ login ก็ต้องเปลี่ยนธีมได้
 // ส่วนบัญชี (ข้อมูลส่วนตัว เปลี่ยนรหัสผ่าน ออกจากระบบ) แสดงเฉพาะตอน login แล้ว
@@ -18,11 +19,7 @@ const avatarLetter = computed(() => (authState.user?.email || '?').charAt(0).toU
 const homeProvinceName = computed(
   () => provinceName(provinceState.list.find((p) => p.province_en === authState.user?.home_province)),
 )
-const profileSub = computed(() => {
-  const parts = [authState.user?.email]
-  parts.push(homeProvinceName.value || t('ยังไม่ได้ตั้งจังหวัดหลัก'))
-  return parts.join(' · ')
-})
+const profileProvinceText = computed(() => homeProvinceName.value || t('ยังไม่ได้ตั้งจังหวัดหลัก'))
 
 // ธีม: ภาพตัวอย่างหน้าจอเล็กๆ ของแต่ละแบบ ใช้สีจริงของธีมนั้น (ค่าเดียวกับ --ground/--card/--ink/--line ใน main.css)
 // "ตามระบบ" เป็นภาพครึ่งสว่างครึ่งมืด
@@ -77,38 +74,84 @@ const pushSub = computed(() => {
 
 function togglePush() {
   if (push.busy.value || push.status.value === 'checking') return
+  pushToggledByUser = true
   if (pushOn.value) push.disable()
   else push.enable()
 }
 
+// เปิดการแจ้งเตือนสำเร็จจากการกดสวิตช์ (ไม่ใช่ตอนโหลดหน้าแล้วพบว่าเปิดอยู่): กระดิ่งในปุ่มสวิตช์สั่น
+// และจุดเขียวกระเด็นออกรอบสวิตช์ ส่วนแถวจังหวัดที่แจ้งเตือนเลื่อนลงมาเองด้วย CSS
+let pushToggledByUser = false
+const pushCelebrate = ref(0)
+watch(pushOn, (on) => {
+  if (on && pushToggledByUser) pushCelebrate.value++
+  pushToggledByUser = false
+})
+const BURST_DOTS = Array.from({ length: 10 }, (_, i) => {
+  const a = (i / 10) * Math.PI * 2
+  return { dx: `${(Math.cos(a) * 34).toFixed(1)}px`, dy: `${(Math.sin(a) * 34).toFixed(1)}px` }
+})
+
+// สลับภาษาแล้วหัวข้อในหน้าพลิกเข้ามาเป็นภาษาใหม่ (key เปลี่ยน = เล่นแอนิเมชันใหม่ ไม่เล่นตอนเปิดหน้า)
+const langFlipKey = ref(0)
+function pickLocale(id) {
+  if (id === localeState.locale) return
+  setLocale(id)
+  langFlipKey.value++
+}
+
+// ออกจากระบบ: กดแล้วแถวกางลงมาถามยืนยันในตัว (ไม่ใช้ confirm() ของเบราว์เซอร์) กันเผลอกด
+const logoutAsk = ref(false)
+const logoutBusy = ref(false)
+const logoutNoBtn = ref(null)
+function askLogout() {
+  logoutAsk.value = !logoutAsk.value
+  if (logoutAsk.value) nextTick(() => logoutNoBtn.value?.focus({ preventScroll: true }))
+}
 async function handleLogout() {
-  await logout()
-  router.push('/')
+  logoutBusy.value = true
+  try {
+    await logout()
+    router.push('/')
+  } finally {
+    logoutBusy.value = false
+  }
 }
 </script>
 
 <template>
   <div class="settings-page">
     <div class="wrap">
-      <h1>{{ t('ตั้งค่า') }}</h1>
+      <h1 :key="'h' + langFlipKey" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('ตั้งค่า') }}</h1>
 
       <!-- บัญชี -->
       <div class="section">
         <div class="section-head">
-          <h2 class="group-label">{{ t('บัญชี') }}</h2>
-          <p class="section-desc">{{ t('ข้อมูลส่วนตัว จังหวัดหลัก และรหัสผ่าน') }}</p>
+          <h2 :key="langFlipKey" class="group-label" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('บัญชี') }}</h2>
+          <p :key="langFlipKey" class="section-desc" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('ข้อมูลส่วนตัว จังหวัดหลัก และรหัสผ่าน') }}</p>
         </div>
         <section v-if="authState.user" class="group">
           <router-link to="/settings/profile" class="row row-profile">
-            <span class="avatar" aria-hidden="true">{{ avatarLetter }}</span>
+            <span class="avatar" aria-hidden="true">
+              {{ avatarLetter }}
+              <span v-if="RISK_GROUP_INFO[authState.user.risk_group]" class="avatar-badge">
+                <component :is="RISK_GROUP_INFO[authState.user.risk_group].icon" :size="11" :stroke-width="2.4" />
+              </span>
+            </span>
             <span class="row-text">
               <span class="row-title">{{ t('ข้อมูลส่วนตัว') }}</span>
-              <span class="row-sub">{{ profileSub }}</span>
+              <span class="row-sub">{{ authState.user.email }}</span>
+              <span class="profile-chips">
+                <span v-if="authState.user.risk_group" class="profile-chip">
+                  <component :is="RISK_GROUP_INFO[authState.user.risk_group]?.icon" :size="12" :stroke-width="2.2" aria-hidden="true" />{{ t('กลุ่ม{group}', { group: t(authState.user.risk_group) }) }}
+                </span>
+                <span class="profile-chip"><MapPin :size="12" :stroke-width="2.2" aria-hidden="true" />{{ profileProvinceText }}</span>
+              </span>
             </span>
             <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
           </router-link>
           <router-link to="/settings/password" class="row">
-            <Lock :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+            <span class="row-icon-box" aria-hidden="true"><Lock :size="20" :stroke-width="2" class="row-icon" /></span>
             <span class="row-text"><span class="row-title">{{ t('เปลี่ยนรหัสผ่าน') }}</span></span>
             <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
           </router-link>
@@ -131,8 +174,8 @@ async function handleLogout() {
       <!-- ธีม -->
       <div class="section">
         <div class="section-head">
-          <h2 class="group-label" id="theme-label">{{ t('ธีม') }}</h2>
-          <p class="section-desc">{{ t('"ตามระบบ" จะสลับสว่าง/มืดตามที่ตั้งไว้ในเครื่อง') }}</p>
+          <h2 :key="langFlipKey" class="group-label" :class="{ 'lang-flip': langFlipKey > 0 }" id="theme-label">{{ t('ธีม') }}</h2>
+          <p :key="langFlipKey" class="section-desc" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('"ตามระบบ" จะสลับสว่าง/มืดตามที่ตั้งไว้ในเครื่อง') }}</p>
         </div>
       <section class="group theme-group" role="radiogroup" aria-labelledby="theme-label">
         <button
@@ -165,10 +208,11 @@ async function handleLogout() {
       <!-- ภาษา -->
       <div class="section">
         <div class="section-head">
-          <h2 class="group-label" id="lang-label">{{ t('ภาษา') }}</h2>
-          <p class="section-desc">{{ t('สรุปรายวันและข้อความแจ้งเตือนจากระบบยังเป็นภาษาไทย') }}</p>
+          <h2 :key="langFlipKey" class="group-label" :class="{ 'lang-flip': langFlipKey > 0 }" id="lang-label">{{ t('ภาษา') }}</h2>
+          <p :key="langFlipKey" class="section-desc" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('สรุปรายวันและข้อความแจ้งเตือนจากระบบยังเป็นภาษาไทย') }}</p>
         </div>
         <section class="group lang-group" role="radiogroup" aria-labelledby="lang-label">
+          <span class="lang-pill" :style="{ '--idx': LANGUAGE_OPTIONS.findIndex((o) => o.id === localeState.locale) }" aria-hidden="true"></span>
           <button
             v-for="opt in LANGUAGE_OPTIONS"
             :key="opt.id"
@@ -178,7 +222,7 @@ async function handleLogout() {
             :class="{ active: localeState.locale === opt.id }"
             :aria-checked="localeState.locale === opt.id"
             :lang="opt.id"
-            @click="setLocale(opt.id)"
+            @click="pickLocale(opt.id)"
           >{{ opt.label }}</button>
         </section>
       </div>
@@ -186,13 +230,13 @@ async function handleLogout() {
       <!-- การแจ้งเตือน -->
       <div class="section">
         <div class="section-head">
-          <h2 class="group-label">{{ t('การแจ้งเตือน') }}</h2>
-          <p class="section-desc">{{ t('แจ้งเตือนคุณภาพอากาศแม้ไม่ได้เปิดแอปอยู่') }}</p>
+          <h2 :key="langFlipKey" class="group-label" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('การแจ้งเตือน') }}</h2>
+          <p :key="langFlipKey" class="section-desc" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('แจ้งเตือนคุณภาพอากาศแม้ไม่ได้เปิดแอปอยู่') }}</p>
         </div>
         <div class="section-body">
       <section class="group">
         <div class="row row-static">
-          <component :is="pushToggleable ? Bell : BellOff" :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+          <span class="row-icon-box" aria-hidden="true"><component :is="pushToggleable ? Bell : BellOff" :size="20" :stroke-width="2" class="row-icon" /></span>
           <span class="row-text">
             <span class="row-title" id="push-label">{{ t('รับการแจ้งเตือน') }}</span>
             <span class="row-sub">{{ pushSub }}</span>
@@ -208,18 +252,24 @@ async function handleLogout() {
             :disabled="push.busy.value || push.status.value === 'checking'"
             @click="togglePush"
           >
-            <span class="switch-knob"></span>
+            <span class="switch-knob">
+              <Bell :key="pushCelebrate" :size="14" :stroke-width="2.4" :class="{ 'knob-bell-ring': pushCelebrate > 0 }" aria-hidden="true" />
+            </span>
+            <span v-if="pushCelebrate > 0" :key="'b' + pushCelebrate" class="switch-burst" aria-hidden="true">
+              <i v-for="(d, i) in BURST_DOTS" :key="i" :style="{ '--dx': d.dx, '--dy': d.dy }"></i>
+            </span>
           </button>
         </div>
+        <div class="push-province-slot" :class="{ open: pushOn }" :inert="pushOn ? null : true">
+        <div class="push-province-inner">
         <button
-          v-if="pushOn"
           type="button"
           class="row"
           aria-haspopup="dialog"
-          :disabled="push.busy.value"
+          :disabled="push.busy.value || !pushOn"
           @click="pushPickerOpen = true"
         >
-          <MapPin :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+          <span class="row-icon-box" aria-hidden="true"><MapPin :size="20" :stroke-width="2" class="row-icon" /></span>
           <span class="row-text">
             <span class="row-title">{{ t('จังหวัดที่แจ้งเตือน') }}</span>
             <span v-if="pushDiffersFromHome" class="row-sub">
@@ -229,6 +279,8 @@ async function handleLogout() {
           <span class="row-value">{{ pushedProvinceName || '—' }}</span>
           <ChevronRight :size="20" :stroke-width="2" class="row-chevron" aria-hidden="true" />
         </button>
+        </div>
+        </div>
       </section>
       <p v-if="push.errorMsg.value" class="push-error" role="alert">{{ push.errorMsg.value }}</p>
         </div>
@@ -237,12 +289,12 @@ async function handleLogout() {
       <!-- ข้อมูล: หน้าเกี่ยวกับ แสดงทั้งตอน login และไม่ได้ login -->
       <div class="section">
         <div class="section-head">
-          <h2 class="group-label">{{ t('ข้อมูล') }}</h2>
-          <p class="section-desc">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</p>
+          <h2 :key="langFlipKey" class="group-label" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('ข้อมูล') }}</h2>
+          <p :key="langFlipKey" class="section-desc" :class="{ 'lang-flip': langFlipKey > 0 }">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</p>
         </div>
         <section class="group">
           <router-link to="/settings/about" class="row">
-            <Info :size="20" :stroke-width="2" class="row-icon" aria-hidden="true" />
+            <span class="row-icon-box" aria-hidden="true"><Info :size="20" :stroke-width="2" class="row-icon" /></span>
             <span class="row-text">
               <span class="row-title">{{ t('เกี่ยวกับ DustCast24') }}</span>
               <span class="row-sub">{{ t('วิธีพยากรณ์ แหล่งข้อมูล และวิธีอ่านหน้าจอ') }}</span>
@@ -255,15 +307,24 @@ async function handleLogout() {
       <!-- ออกจากระบบ: แยกเป็นการ์ดไว้ล่างสุด จะได้ไม่เผลอกด -->
       <div v-if="authState.user" class="section section-logout">
         <div class="section-head" aria-hidden="true"></div>
-      <section class="group">
-        <button type="button" class="row row-danger" @click="handleLogout">
-          <LogOut :size="20" :stroke-width="2" aria-hidden="true" />
+      <section class="group logout-group" :class="{ ask: logoutAsk }">
+        <button type="button" class="row row-danger" :aria-expanded="logoutAsk" aria-controls="logout-confirm" @click="askLogout">
+          <LogOut :size="20" :stroke-width="2" aria-hidden="true" class="logout-icon" />
           <span class="row-title">{{ t('ออกจากระบบ') }}</span>
         </button>
+        <div id="logout-confirm" class="logout-confirm" :inert="logoutAsk ? null : true">
+          <div class="logout-confirm-inner">
+            <p>{{ t('ออกจากระบบบัญชี {email} ใช่ไหม การแจ้งเตือนบนเครื่องนี้จะกลับไปใช้แบบผู้ใช้ทั่วไป', { email: authState.user.email }) }}</p>
+            <div class="logout-btns">
+              <button ref="logoutNoBtn" type="button" class="logout-no" @click="logoutAsk = false">{{ t('ยกเลิก') }}</button>
+              <button type="button" class="logout-yes" :disabled="logoutBusy" @click="handleLogout">{{ t('ออกจากระบบ') }}</button>
+            </div>
+          </div>
+        </div>
       </section>
       </div>
 
-      <p class="footer">{{ t('DustCast24 · พยากรณ์ PM2.5 ภาคอีสาน') }}</p>
+      <p class="footer">{{ t('DustCast24 พยากรณ์ PM2.5 ภาคอีสาน') }}</p>
     </div>
 
     <ProvincePickerSheet
@@ -326,8 +387,33 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
 .row:not(.row-static):hover { background: var(--track); }
 .row-static { cursor: default; min-height: 64px; }
 .row-profile { min-height: 68px; }
+/* แถวข้อมูลส่วนตัว: ป้ายไอคอนกลุ่มเสี่ยงที่มุมวงตัวอักษร และชิปกลุ่มกับจังหวัดหลักใต้อีเมล */
+.avatar { position: relative; }
+.row-profile .avatar { width: 44px; height: 44px; font-size: 1.05rem; }
+.avatar-badge {
+  position: absolute; right: -3px; bottom: -3px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--card); color: var(--ink); box-shadow: 0 0 0 2px var(--line);
+}
+.profile-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.profile-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px;
+  background: var(--track); color: var(--muted); font-size: 0.74rem; font-weight: 600;
+}
 .row-icon { flex-shrink: 0; }
+/* ไอคอนหน้าแถวอยู่ในกล่องมุมมน ชี้เมาส์หรือแตะแล้วกล่องเป็นสีฟ้า ลูกศรขวาขยับไปข้างหน้า กดแล้วแถวยุบนิดหนึ่ง */
+.row-icon-box {
+  flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--track); color: var(--ink); transition: background 0.2s ease, color 0.2s ease;
+}
+.row:not(.row-static) { transition: background 0.2s ease, transform 0.12s ease; }
+.row:not(.row-static):not(:disabled):active { transform: scale(0.985); }
+.row:not(.row-static):not(:disabled):hover .row-icon-box,
+.row:not(.row-static):focus-visible .row-icon-box { background: var(--accent); color: #fff; }
+.row-chevron { transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.row:not(:disabled):hover .row-chevron,
+.row:focus-visible .row-chevron { transform: translateX(4px); }
 .row-chevron { flex-shrink: 0; color: var(--muted); }
+:root[data-theme="dark"] .row:not(.row-static):not(:disabled):hover .row-icon-box { color: #0e1013; }
 .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .row-title { font-size: 0.95rem; font-weight: 500; }
 .row-sub { font-size: 0.8rem; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
@@ -409,6 +495,7 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
 
 /* ภาษา: ปุ่มแบ่ง 2 ช่อง (หน้าตาเหมือน .segmented ในหน้าข้อมูลส่วนตัว) */
 .lang-group {
+  position: relative;
   display: flex;
   gap: 4px;
   padding: 4px;
@@ -427,7 +514,17 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
   font-weight: 600;
   cursor: pointer;
 }
-.lang-option.active { background: var(--ink); color: var(--card); }
+.lang-option { position: relative; transition: color 0.25s ease; }
+.lang-option.active { color: var(--card); }
+/* แคปซูลทึบใต้ภาษาที่เลือก เลื่อนไปหาปุ่มใหม่แทนการเปลี่ยนสีทันที */
+.lang-pill {
+  position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 12px) / 2);
+  border-radius: 20px; background: var(--ink);
+  transform: translateX(calc(var(--idx, 0) * (100% + 4px)));
+  transition: transform 0.4s cubic-bezier(0.34, 1.3, 0.64, 1);
+}
+.lang-flip { animation: lang-flip-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); transform-origin: 50% 0; }
+@keyframes lang-flip-in { from { opacity: 0; transform: perspective(400px) rotateX(70deg); } }
 
 /* สวิตช์ */
 .switch {
@@ -444,7 +541,9 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
   cursor: pointer;
   transition: background 0.2s ease;
 }
-.switch.on { background: var(--accent); justify-content: flex-end; }
+.switch { position: relative; }
+.switch.on { background: #16a34a; justify-content: flex-end; }
+:root[data-theme="dark"] .switch.on { background: #22c55e; }
 .switch:disabled { opacity: 0.6; cursor: default; }
 .switch-knob {
   width: 26px;
@@ -452,6 +551,48 @@ h1 { font-size: 1.6rem; font-weight: 700; line-height: 1.3; margin: 0 0 4px; }
   border-radius: 50%;
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  display: grid;
+  place-items: center;
+  color: #9ca3af;
+  transition: color 0.3s ease;
+}
+.switch.on .switch-knob { color: #16a34a; }
+.knob-bell-ring { transform-origin: 50% 10%; animation: knob-bell-ring 0.7s ease 0.1s; }
+@keyframes knob-bell-ring {
+  15% { transform: rotate(18deg); } 30% { transform: rotate(-16deg); } 45% { transform: rotate(12deg); }
+  60% { transform: rotate(-8deg); } 75% { transform: rotate(4deg); }
+}
+.switch-burst { position: absolute; top: 50%; left: 50%; pointer-events: none; }
+.switch-burst i {
+  position: absolute; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #16a34a;
+  animation: switch-burst 0.7s ease-out forwards;
+}
+@keyframes switch-burst { to { transform: translate(var(--dx), var(--dy)) scale(0.3); opacity: 0; } }
+/* แถวจังหวัดที่แจ้งเตือนเลื่อนลง/หุบตามสวิตช์ (อยู่ใน DOM ตลอด ตอนหุบใช้ inert) */
+.push-province-slot { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.push-province-slot.open { grid-template-rows: 1fr; }
+.push-province-inner { overflow: hidden; min-height: 0; }
+.push-province-slot.open .push-province-inner { border-top: 1px solid var(--line); }
+/* ออกจากระบบ: กล่องยืนยันกางลงมาใต้แถว */
+.logout-confirm { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.logout-group.ask .logout-confirm { grid-template-rows: 1fr; }
+.logout-confirm-inner { overflow: hidden; min-height: 0; }
+.logout-confirm p { margin: 0; padding: 0 16px 10px; font-size: 0.85rem; color: var(--muted); line-height: 1.5; }
+.logout-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 0 16px 14px; }
+.logout-btns button {
+  min-height: 44px; border-radius: 999px; font-family: inherit; font-size: 0.92rem; font-weight: 600; cursor: pointer;
+  border: 1.5px solid var(--line); background: transparent; color: var(--ink);
+}
+.logout-btns .logout-yes { background: #b42318; border-color: #b42318; color: #fff; }
+.logout-btns button:disabled { opacity: 0.6; cursor: default; }
+.logout-btns button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.logout-icon { transition: transform 0.3s ease; }
+.logout-group.ask .logout-icon { transform: translateX(3px); }
+@media (prefers-reduced-motion: reduce) {
+  .row-icon-box, .row:not(.row-static), .row-chevron, .lang-option, .lang-pill, .switch-knob,
+  .push-province-slot, .logout-confirm, .logout-icon { transition: none; }
+  .lang-flip, .knob-bell-ring, .switch-burst i { animation: none; }
+  .switch-burst { display: none; }
 }
 
 .push-error { margin: 0 0 0 8px; font-size: 0.8rem; color: var(--danger); }

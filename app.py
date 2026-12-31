@@ -448,7 +448,7 @@ def init_db():
         )
     """)
 
-    # NLG รายวัน สร้างวันละครั้งตอน 06:00 น. เวลาไทย
+    # NLG รายวัน สร้างวันละครั้งต่อจังหวัดต่อกลุ่มเสี่ยง ในรอบรายชั่วโมงแรกตั้งแต่ DAILY_NLG_START_HOUR (05:00 น. เวลาไทย)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS daily_nlg_log (
             id SERIAL PRIMARY KEY,
@@ -663,12 +663,12 @@ def create_user(email, password_hash, risk_group, age, home_province=None):
     return user_id
 
 
-def update_user_profile(user_id, email, risk_group, age, home_province=None):
+def update_user_profile(user_id, risk_group, age, home_province=None):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute(
-        "UPDATE users SET email = %s, risk_group = %s, age = %s, home_province = %s WHERE id = %s",
-        (email, risk_group, age, home_province, user_id),
+        "UPDATE users SET risk_group = %s, age = %s, home_province = %s WHERE id = %s",
+        (risk_group, age, home_province, user_id),
     )
     conn.commit()
     cur.close()
@@ -689,6 +689,24 @@ def login_required(view_func):
     def wrapper(*args, **kwargs):
         if "user_id" not in session:
             return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
+        return view_func(*args, **kwargs)
+    return wrapper
+
+
+def admin_required(view_func):
+    """ให้เฉพาะผู้ใช้ role "admin" เรียก route นี้ได้ ตรวจที่ server ด้วย เพราะ route guard ของ Vue
+    กันได้แค่การเปิดหน้า ใครรู้ URL ก็เรียก API ตรงได้
+    ไม่ได้ล็อกอิน -> 401, session ชี้ไปผู้ใช้ที่ไม่มีแล้ว -> ล้าง session แล้ว 401, ไม่ใช่ admin -> 403"""
+    @wraps(view_func)
+    def wrapper(*args, **kwargs):
+        if "user_id" not in session:
+            return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
+        user = get_user_by_id(session["user_id"])
+        if user is None:
+            session.clear()
+            return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
+        if user["role"] != "admin":
+            return jsonify({"error": "ไม่มีสิทธิ์เข้าถึง"}), 403
         return view_func(*args, **kwargs)
     return wrapper
 
@@ -2165,7 +2183,7 @@ LOCAL_LLM_OPTIONS = {"temperature": 0.3, "seed": 42, "num_ctx": 8192, "num_predi
 LOCAL_LLM_KEEP_ALIVE = "24h"
 LOCAL_LLM_THINK = None
 
-NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261210.json")
+NLG_FEW_SHOT_PATH = os.path.join("models", "nlg_few_shot_examples_20261230_v9.json")
 
 
 def _load_few_shot_examples(path):
@@ -2250,8 +2268,8 @@ _FACTOR_NARRATIVE_TH = {
     ("pm25_lag_6", "down"): "ข้อมูลค่าฝุ่นในช่วง 6 ชั่วโมงที่ผ่านมา",
     ("pm25_lag_12", "up"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
     ("pm25_lag_12", "down"): "ข้อมูลค่าฝุ่นในช่วง 12 ชั่วโมงที่ผ่านมา",
-    ("pm25_lag_24", "up"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับสูง",
-    ("pm25_lag_24", "down"): "ค่าฝุ่นเมื่อวานในช่วงเวลาเดียวกันอยู่ในระดับต่ำ",
+    ("pm25_lag_24", "up"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับสูง",
+    ("pm25_lag_24", "down"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับต่ำ",
     ("pm25_roll_mean_6", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
     ("pm25_roll_mean_6", "down"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 6 ชั่วโมงล่าสุด",
     ("pm25_roll_mean_24", "up"): "ข้อมูลค่าเฉลี่ยฝุ่นในช่วง 24 ชั่วโมงล่าสุด",
@@ -2280,6 +2298,30 @@ _FACTOR_NARRATIVE_TH = {
 
 def _factor_narrative_th(feature_name, direction):
     return _FACTOR_NARRATIVE_TH.get((feature_name, direction), _feature_name_th(feature_name))
+
+
+# คำบรรยายปัจจัยในสรุปวันนี้ของวันแนวโน้มทรงตัว LLM ลอกบรรทัดปัจจัยแทบคำต่อคำ จึงใส่ผลไว้ในบรรทัดเลย
+# - ฝุ่นเมื่อวานเป็นเบาะแสว่าวันนี้น่าจะคล้ายกัน ไม่ใช่สาเหตุ ถ้าบรรยายแบบสาเหตุจะอ่านแปลก
+# - ปัจจัยฝั่งดันขึ้นบอกแค่สภาพ (เช่น "อากาศแห้ง") ถ้าไม่บอกผล LLM มักรวมเข้ากับฝั่งดันลง
+#   เป็น "อากาศแห้งและลมพัดแรงช่วยระบายฝุ่น" ซึ่งผิดทิศ ใช้คำว่าไม่ช่วยให้ลดลง ไม่บอกว่าทำให้สูงขึ้น
+#   เพราะแนวโน้มรวมทรงตัว
+# วันที่แนวโน้มขึ้นหรือลงไม่ใช้ เพราะ "จะไม่สูงขึ้น" จะขัดกับแนวโน้ม แผงปัจจัยรายชั่วโมงก็ไม่ใช้
+_FLAT_DAY_NARRATIVE_TH = {
+    ("pm25_lag_24", "up"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นอยู่ในระดับสูง จึงคาดว่าวันนี้ฝุ่นจะยังไม่ลดลง",
+    ("pm25_lag_24", "down"): "เมื่อวานช่วงเวลาเดียวกันฝุ่นก็อยู่ในระดับต่ำ จึงคาดว่าวันนี้ฝุ่นจะไม่สูงขึ้น",
+    ("humidity", "up"): "อากาศแห้ง ความชื้นต่ำ ไม่ช่วยให้ฝุ่นลดลง",
+    ("wind_speed", "up"): "ลมอ่อน อากาศนิ่ง ไม่ช่วยระบายฝุ่น",
+    ("fire_hotspot_count_100km_24h", "up"): "พบจุดความร้อนจากการเผาในพื้นที่ใกล้เคียงจำนวนมาก ไม่ช่วยให้ฝุ่นลดลง",
+    ("nb_trend_12h", "up"): "ฝุ่นในจังหวัดใกล้เคียงกำลังเพิ่มขึ้น ไม่ช่วยให้ฝุ่นในพื้นที่ลดลง",
+    ("temp", "up"): "อากาศเย็น ไม่ช่วยให้ฝุ่นลดลง",
+}
+
+
+def _summary_factor_narrative(feature_name, direction, trend_direction=None):
+    """คำบรรยายปัจจัยที่ใส่ใน prompt สรุปวันนี้ วันแนวโน้มทรงตัวใช้ _FLAT_DAY_NARRATIVE_TH ก่อนถ้ามี"""
+    if trend_direction == "flat" and (feature_name, direction) in _FLAT_DAY_NARRATIVE_TH:
+        return _FLAT_DAY_NARRATIVE_TH[(feature_name, direction)]
+    return _factor_narrative_th(feature_name, direction)
 
 
 _USER_GROUP_TONE = {
@@ -2328,6 +2370,21 @@ _RISK_GROUP_ACTION_HINTS = {
 
 def _action_hint_th(risk_group, status):
     return _RISK_GROUP_ACTION_HINTS.get((risk_group, status), "")
+
+
+# ระดับปานกลาง (25.1-37.5) อยู่เหนือเกณฑ์แจ้งเตือนของกลุ่มเสี่ยง (25.0) ทั้งช่วง กราฟรายชั่วโมงจึงขึ้นป้าย "เสี่ยง"
+# แต่ชื่อระดับตามประกาศ คพ. เป็นชื่อเดียวกันทุกกลุ่ม ถ้าสรุปบอกแค่ "ปานกลาง" จะอ่านเหมือนขัดกับกราฟ
+# จึงให้สรุปของกลุ่มเสี่ยงบอกเพิ่มหนึ่งประโยคว่าระดับนี้ควรระวังแล้วสำหรับกลุ่มนี้ โดยไม่เปลี่ยนชื่อระดับ
+_AT_RISK_GROUP_LABEL_TH = {"เด็ก-ผู้สูงอายุ": "เด็กและผู้สูงอายุ", "มีโรคประจำตัว": "ผู้มีโรคประจำตัว"}
+
+
+def _at_risk_caution_rule_th(risk_group, status, daily_avg_pm25):
+    label = _AT_RISK_GROUP_LABEL_TH.get(risk_group)
+    if label is None or status != "ปานกลาง" or daily_avg_pm25 <= effective_threshold_for(risk_group):
+        return ""
+    return (f'ผู้อ่านเป็น{label} ฝุ่นระดับนี้ถือว่าควรระวังแล้วสำหรับกลุ่มนี้ แม้ชื่อระดับจะเป็นปานกลาง '
+            f'ในส่วน (3) ให้เริ่มด้วยประโยคสั้นๆ ทำนอง "สำหรับ{label} ระดับนี้ถือว่าควรระวังแล้ว" แล้วจึงให้คำแนะนำ '
+            f'ห้ามเปลี่ยนชื่อระดับในส่วน (1) ')
 
 
 # การ์ด "คำแนะนำวันนี้" หน้าแรก แสดงวิธีป้องกันตัว 0-4 ข้อตามกลุ่มเสี่ยงและระดับฝุ่น
@@ -2394,7 +2451,7 @@ _PM25_HISTORY_FEATURES = (
     "pm25_lag_3", "pm25_lag_6", "pm25_lag_12",
     "pm25_roll_mean_6", "pm25_roll_mean_24", "pm25_roll_std_6", "pm25_roll_std_24",
 )
-# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง ใน prompt แยกไว้อีกกลุ่ม LLM จะได้ไม่เอาไปอธิบายทิศทาง
+# ปัจจัยที่ไม่บอกว่าดันขึ้นหรือดันลง สรุปวันนี้ไม่ส่งเข้า prompt LLM จะได้ไม่เอาไปอธิบายทิศทาง
 _DIRECTIONLESS_FACTORS = (_PM25_HISTORY_GROUP,) + _PM25_HISTORY_FEATURES
 
 
@@ -2427,7 +2484,7 @@ def _top_shap_factors(shap_pairs, limit=3):
 
 def _has_directional_narrative(feature_name, direction):
     """ปัจจัยนี้มีคำบรรยายตามทิศใน _FACTOR_NARRATIVE_TH ไหม ถ้าไม่มี (เช่น อุณหภูมิฝั่งดันลง ทิศทางลม)
-    prompt จะมีแค่ชื่อปัจจัย จึงต้องอยู่ในกลุ่มที่ไม่บอกทิศ ไม่งั้น LLM เขียนเป็นเหตุผลตามหัวข้อกลุ่มเอง"""
+    prompt จะมีแค่ชื่อปัจจัย จึงไม่ส่งเข้า prompt ไม่งั้น LLM เขียนเป็นเหตุผลตามหัวข้อกลุ่มเอง"""
     return (feature_name, direction) in _FACTOR_NARRATIVE_TH and feature_name not in _DIRECTIONLESS_FACTORS
 
 
@@ -2435,24 +2492,34 @@ def _shap_direction(val):
     return "up" if val > 0 else "down"
 
 
-def _format_shap_factor_lines(shap_pairs, limit=3):
-    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง / ไม่บอกทิศ
-    ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง"""
-    top_factors = _top_shap_factors(shap_pairs, limit)
+def _factor_in_prompt(name, val):
+    """ส่งเข้า prompt เฉพาะปัจจัยที่บอกทิศได้ ปัจจัยที่ไม่บอกทิศ (เช่น ค่าฝุ่นย้อนหลัง) LLM เขียนออกมาเป็น
+    ประโยคเรื่องการทำงานของโมเดล เช่น "ค่าฝุ่นที่ผ่านมามีผลต่อการพยากรณ์" ซึ่งผู้อ่านเอาไปใช้ไม่ได้
+    ไม่ดึงอันดับถัดไปมาแทน เพราะอันดับ 4-5 มักมีค่า SHAP น้อย ได้เหตุผลที่อ่อนกว่า"""
+    return _has_directional_narrative(name, _shap_direction(val))
+
+
+# หัวข้อเดียวกันทุกแนวโน้ม ถ้าเปลี่ยนหัวข้อของวันทรงตัวเป็น "ไม่ลดลง/ไม่สูงขึ้น" LLM ลอกหัวข้อไปใส่ทุกข้อความ
+# อ่านแข็ง วันทรงตัวจึงคุมด้วยกฎใน _FACTOR_GROUP_RULE_FLAT และคำบรรยายใน _FLAT_DAY_NARRATIVE_TH แทน
+_FACTOR_SECTION_HEADERS = {
+    "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
+    "down": "ปัจจัยที่ช่วยให้ค่าฝุ่นที่พยากรณ์ต่ำลง:",
+}
+
+
+def _format_shap_factor_lines(shap_pairs, limit=3, trend_direction=None):
+    """แบ่งปัจจัยตามทิศ SHAP: ดันค่าพยากรณ์ขึ้น / ดันลง
+    ถ้าส่งเป็นรายการเดียว LLM อาจเอาปัจจัยที่ดันขึ้นไปอธิบายว่าทำไมฝุ่นลดลง
+    trend_direction == "flat" ใช้คำบรรยายของวันทรงตัว"""
+    top_factors = [(n, v) for n, v in _top_shap_factors(shap_pairs, limit) if _factor_in_prompt(n, v)]
     if not top_factors:
         return "- ไม่มีข้อมูลปัจจัยเพิ่มเติมสำหรับรอบนี้"
-    sections = {"up": [], "down": [], "none": []}
+    sections = {"up": [], "down": []}
     for name, val in top_factors:
         direction = _shap_direction(val)
-        key = direction if _has_directional_narrative(name, direction) else "none"
-        sections[key].append(f"- {_factor_narrative_th(name, direction)}")
-    headers = {
-        "up": "ปัจจัยที่ทำให้ค่าฝุ่นที่พยากรณ์สูงขึ้น:",
-        "down": "ปัจจัยที่ช่วยให้ค่าฝุ่นที่พยากรณ์ต่ำลง:",
-        "none": "ข้อมูลที่มีผลต่อการพยากรณ์ แต่ไม่ได้บอกว่าทำให้สูงขึ้นหรือต่ำลง:",
-    }
+        sections[direction].append(f"- {_summary_factor_narrative(name, direction, trend_direction)}")
     return "\n".join(
-        headers[key] + "\n" + "\n".join(lines)
+        _FACTOR_SECTION_HEADERS[key] + "\n" + "\n".join(lines)
         for key, lines in sections.items() if lines
     )
 
@@ -2465,10 +2532,52 @@ def _trend_fact_th(trend):
     return f"มีแนวโน้ม{verb}ชัดเจนในช่วง{period}"
 
 
+_FACTOR_GROUP_RULE = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
+    "และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
+    "ถ้ามีทั้งสองกลุ่ม ให้บอกว่าอะไรทำให้ฝุ่นสูงขึ้นและอะไรช่วยให้ลดลง "
+)
+# วันทรงตัว: ค่าฝุ่นไม่ได้ขึ้นหรือลงจริง ถ้าเขียนว่าปัจจัยทำให้ฝุ่นสูงขึ้น ผู้อ่านจะเข้าใจว่าฝุ่นกำลังขึ้น
+# ให้อธิบายเป็นสภาพด้วยคำทั่วไปแทน, แยกสองกลุ่มด้วย "แต่/ส่วน" กันการรวมปัจจัยต่างกลุ่ม,
+# ห้าม "ไม่มีผล" เพราะ LLM เคยเขียนว่าปัจจัยฝั่งดันขึ้นไม่ส่งผลกระทบ, ห้าม "จาง" เพราะอ่านแล้วไม่เป็นธรรมชาติ
+_FACTOR_GROUP_RULE_FLAT = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าอากาศดี "
+    "และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าอากาศแย่ "
+    "แนวโน้มวันนี้ทรงตัว ค่าฝุ่นจึงไม่ได้สูงขึ้นหรือลดลงจริง ห้ามเขียนว่าปัจจัยใดทำให้ฝุ่นสูงขึ้น "
+    "เพิ่มขึ้น หรือลดลง ให้อธิบายปัจจัยเป็นสภาพที่เกิดขึ้นด้วยคำที่คนทั่วไปใช้ "
+    "เช่น ลมพัดแรงช่วยระบายฝุ่น หรืออากาศแห้งไม่ช่วยให้ฝุ่นลดลง ไม่ต้องลอกชื่อหัวข้อกลุ่มมาใส่ในข้อความ "
+    'ห้ามเขียนว่าปัจจัยใด "ไม่มีผล" หรือ "ไม่ส่งผลกระทบ" ถ้ามีทั้งสองกลุ่ม '
+    'ให้แยกปัจจัยสองกลุ่มด้วยคำว่า "แต่" หรือ "ส่วน" ห้ามรวมปัจจัยต่างกลุ่มไว้ในวลีเดียวกัน '
+    'ห้ามใช้คำว่า "จาง" '
+)
+# วันที่แนวโน้มลดลงแต่ปัจจัยที่ส่งไปดันค่าขึ้นทั้งหมด: ทิศของปัจจัยเทียบกับค่าเฉลี่ยของโมเดล ไม่ได้เทียบตามเวลา
+# ปัจจัยพวกนี้จึงอธิบายว่าทำไมฝุ่นยังอยู่ในระดับนี้ ไม่ใช่สาเหตุที่ลดลง ถ้าใช้กฎปกติ LLM เขียนว่า
+# "แนวโน้มลดลง เนื่องจากฝุ่นในจังหวัดใกล้เคียงเพิ่มขึ้น" เกือบทุกข้อความ กฎอย่างเดียวไม่พอ ต้องมีรูปประโยคให้ด้วย
+_FACTOR_GROUP_RULE_DOWN_ALL_UP = (
+    "ใช้ปัจจัยให้ตรงกลุ่ม: แนวโน้มวันนี้ลดลง แต่ปัจจัยที่ให้มาทั้งหมดเป็นปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น "
+    "ปัจจัยเหล่านี้อธิบายว่าทำไมฝุ่นยังอยู่ในระดับนี้ ไม่ได้เป็นสาเหตุที่ฝุ่นลดลง "
+    "ห้ามเขียนต่อจากแนวโน้มว่าลดลงเพราะ เนื่องจาก หรือเกิดจากปัจจัยเหล่านี้ และห้ามเขียนว่าค่าฝุ่นสูงขึ้น "
+    "ไม่ต้องลอกชื่อหัวข้อกลุ่มมาใส่ในข้อความ "
+    'ให้เชื่อมปัจจัยกับแนวโน้มด้วยคำว่า "แต่" ตามแบบนี้ '
+    '"…และมีแนวโน้มลดลงชัดเจนในช่วง… แต่ฝุ่นยังอยู่ในระดับนี้เพราะ…" '
+)
+
+
+def _factor_group_rule_for(shap_pairs, trend_direction):
+    if trend_direction == "flat":
+        return _FACTOR_GROUP_RULE_FLAT
+    sent = [v for n, v in _top_shap_factors(shap_pairs) if _factor_in_prompt(n, v)]
+    if trend_direction == "down" and sent and all(_shap_direction(v) == "up" for v in sent):
+        return _FACTOR_GROUP_RULE_DOWN_ALL_UP
+    return _FACTOR_GROUP_RULE
+
+
 def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ทั่วไป", trend=("flat", None)):
-    factor_lines = _format_shap_factor_lines(shap_pairs)
+    factor_lines = _format_shap_factor_lines(shap_pairs, trend_direction=trend[0])
+    factor_rule = _factor_group_rule_for(shap_pairs, trend[0])
     tone = _USER_GROUP_TONE.get(risk_group, _USER_GROUP_TONE["ทั่วไป"])
     action_hint = _action_hint_th(risk_group, status)
+    caution_rule = _at_risk_caution_rule_th(risk_group, status, daily_avg_pm25)
     trend_fact = _trend_fact_th(trend)
 
     return (
@@ -2482,14 +2591,12 @@ def _build_daily_nlg_prompt(daily_avg_pm25, status, shap_pairs, risk_group="ท�
         f"แนวโน้มเอง ห้ามพูดตัวเลขค่าเฉลี่ย {daily_avg_pm25} ซ้ำอีก (มีตัวเลขแสดงแยกไว้บนหน้าจออยู่แล้ว ไม่ต้องย้ำ) "
         f"(2) สาเหตุหลักโดยอ้างอิงจากปัจจัยที่ให้มาข้างต้นเท่านั้น ห้ามเดาสาเหตุเอง "
         f"ห้ามระบุช่วงเวลาของวัน (เช่น ช่วงเช้า ช่วงบ่าย ช่วงเย็น กลางคืน) เว้นแต่ข้อเท็จจริงด้านบนระบุไว้ "
-        f"ปัจจัยที่ไม่ได้บอกว่าสูง ต่ำ เพิ่มขึ้น หรือลดลง ให้กล่าวถึงตามที่เขียนไว้ ห้ามสรุปทิศทางเอง "
         f'ห้ามใช้คำว่า "สะสม" (เช่น "ฝุ่นสะสม" หรือ "ค่าฝุ่นที่สะสมมา") เพราะข้อมูลที่ให้ไม่ได้บอกว่าฝุ่นสะสมเพิ่มขึ้น '
-        f"ใช้ปัจจัยให้ตรงกลุ่ม: ปัจจัยที่ทำให้ค่าฝุ่นสูงขึ้น ห้ามใช้เป็นเหตุผลว่าฝุ่นลดลงหรืออากาศดี "
-        f"และปัจจัยที่ช่วยให้ค่าฝุ่นต่ำลง ห้ามใช้เป็นเหตุผลว่าฝุ่นสูงขึ้นหรืออากาศแย่ "
-        f"ถ้ามีทั้งสองกลุ่ม ให้บอกว่าอะไรทำให้ฝุ่นสูงขึ้นและอะไรช่วยให้ลดลง "
+        f"{factor_rule}"
         f'ปัจจัยที่บอกเป็นสภาพ (เช่น มาก น้อย สูง ต่ำ แห้ง อ่อน) ให้เขียนเป็นสภาพตามนั้น ห้ามเปลี่ยนเป็นการเปลี่ยนแปลง '
         f'(เช่น "จุดความร้อนน้อย" ห้ามเขียนว่า "การเผาลดลง") '
         f'ตอนอธิบายปัจจัย ห้ามใช้คำว่า "แนวโน้ม" (ใช้คำนี้เฉพาะตอนพูดถึงแนวโน้มรวมของวันในส่วน (1)) '
+        f"{caution_rule}"
         f"(3) คำแนะนำโดย{tone} "
         f'ต้องใช้คำว่า "{status}" ตรงๆ ในส่วน (1) อย่างน้อยหนึ่งครั้งเสมอ (เช่น "อยู่ในระดับ{status}") '
         f'แม้จะเป็นคำยาวหรือฟังดูเป็นทางการก็ตาม ห้ามเลี่ยงไปใช้คำอื่นแทนทั้งหมด '
@@ -2759,12 +2866,15 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
         shap_pairs = None
         details["shap_error"] = type(e).__name__
 
-    # ชุดเดียวกับที่ _format_shap_factor_lines() ใส่ใน prompt ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
+    # 3 อันดับแรกชุดเดียวกับที่ _format_shap_factor_lines() ใช้ in_prompt บอกว่าตัวไหนถูกส่งเข้า prompt จริง
+    # ค่า SHAP แปลงเป็น float ให้ json.dumps ได้
     # ปัจจัยกลุ่มค่าฝุ่นย้อนหลังเก็บค่าของสมาชิกไว้ใน members ด้วย ย้อนดูได้ว่ารวมจากอะไร
     # factor_grouping แยกแถวที่รวมกลุ่มแล้วออกจากแถวเก่าที่ยังไม่รวม ใช้ตอนวัดผลก่อนและหลัง
     details["factor_grouping"] = _PM25_HISTORY_GROUP
-    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt และปัจจัยที่ไม่มีคำบรรยายตามทิศอยู่กลุ่มไม่บอกทิศ ใช้แยกแถวก่อนและหลังตอนวัดผล
-    details["factor_rules"] = "no_location+undirected_none"
+    # แถวที่มีค่านี้: ไม่มีพิกัดใน prompt, ส่งเฉพาะปัจจัยที่บอกทิศได้, วันทรงตัวใช้กฎและคำบรรยายของวันทรงตัว
+    # (หัวข้อเดิม), กลุ่มเสี่ยงที่ระดับปานกลางได้กติกาบอกว่าควรระวังแล้ว, วันแนวโน้มลดลงที่ปัจจัยดันขึ้นทั้งหมด
+    # ใช้กฎ _FACTOR_GROUP_RULE_DOWN_ALL_UP ใช้แยกแถวก่อนและหลังตอนวัดผล
+    details["factor_rules"] = "no_location+directional_only+flat_natural+at_risk_caution+down_all_up"
     _, history_members = _group_shap_pairs(shap_pairs)
     for name, val in _top_shap_factors(shap_pairs):
         direction = _shap_direction(val)
@@ -2772,7 +2882,8 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
             "feature": name,
             "shap": round(float(val), 4),
             "direction": direction,
-            "narrative": _factor_narrative_th(name, direction),
+            "narrative": _summary_factor_narrative(name, direction, trend[0]),
+            "in_prompt": _factor_in_prompt(name, val),
         }
         if name == _PM25_HISTORY_GROUP:
             factor["members"] = {k: round(v, 4) for k, v in history_members.items()}
@@ -2810,13 +2921,22 @@ def generate_daily_nlg_explanation(forecast, feature_row, model_used, risk_group
     return daily_avg_pm25, final_message, True
 
 
-def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_used):
+# ชั่วโมงแรก (เวลาไทย) ที่เริ่มสร้างสรุปของวันใหม่ ให้สรุปพร้อมก่อนคนออกไปออกกำลังกายหรือเดินทางตอนเช้า
+# ถ้าเร็วกว่านี้ ช่วง 24 ชม. ที่สรุปครอบคลุมจะเลยไปเป็นกลางดึกของคืนถัดไปมากขึ้น
+DAILY_NLG_START_HOUR = 5
 
+
+def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_used):
+    """สร้างสรุปวันนี้ของ (จังหวัด, กลุ่มเสี่ยง) ถ้าวันนี้ยังไม่มี แล้วทำฉบับ local ต่อถ้าเปิดไว้
+
+    คืนสถานะของฉบับหลัก: "generated" สร้างใหม่, "exists" มีอยู่แล้ว, "failed" สร้างไม่สำเร็จ,
+    "skipped" ยังไม่ถึง DAILY_NLG_START_HOUR"""
     thai_now = get_thai_now()
-    if thai_now.hour < 6:
-        return
+    if thai_now.hour < DAILY_NLG_START_HOUR:
+        return "skipped"
 
     date_thai = thai_now.strftime("%Y-%m-%d")
+    status = "exists"
     if get_daily_nlg_row(date_thai, risk_group, province) is None:
         try:
             nlg_inputs = {}
@@ -2827,15 +2947,42 @@ def maybe_generate_daily_nlg(forecast, feature_row, risk_group, province, model_
             inserted = save_daily_nlg_row(date_thai, risk_group, province, daily_avg_pm25, explanation_text,
                                           used_fallback, generated_at_utc, nlg_inputs=nlg_inputs)
             if inserted:
+                status = "generated"
                 print(f"[nlg-daily] generated for {date_thai} ({risk_group}, {province}): avg_pm25={daily_avg_pm25}, fallback={used_fallback}")
             else:
                 print(f"[nlg-daily] {date_thai} ({risk_group}, {province}) already saved by another request; kept the existing row")
         except Exception as e:
+            status = "failed"
             print(f"[nlg-daily] generation failed for {date_thai} ({risk_group}, {province}): {e}")
 
     # เริ่มหลังฉบับหลักสร้างเสร็จ (SHAP ของสองฉบับจะได้ไม่รันพร้อมกันในคำขอเดียว)
     if NLG_COMPARE_LOCAL and NLG_PROVIDER != "local":
         start_local_daily_nlg(forecast, feature_row, risk_group, province, model_used, thai_now, date_thai)
+    return status
+
+
+def generate_daily_nlg_all_groups(contexts):
+    """สร้างสรุปวันนี้ให้ครบทุกกลุ่มเสี่ยงของทุกจังหวัดใน contexts ผู้ใช้จะได้ไม่ต้องรอโมเดลภาษาตอนเปิดหน้าเว็บ
+
+    contexts มาจากงานรายชั่วโมง เฉพาะจังหวัดที่รอบนี้บันทึก log ได้ ค่าพยากรณ์และ feature เหมือนกันทุกกลุ่ม
+    ต่างกันแค่น้ำเสียงและคำแนะนำใน prompt ส่วนที่มีแถวแล้ว maybe_generate_daily_nlg() ข้ามเอง
+    กลุ่มหรือจังหวัดหนึ่งพังไม่กระทบตัวอื่น"""
+    if get_thai_now().hour < DAILY_NLG_START_HOUR:
+        return None
+    counts = {"generated": 0, "exists": 0, "failed": 0}
+    for ctx in contexts:
+        for risk_group in RISK_GROUP_THRESHOLD_OFFSET:
+            try:
+                status = maybe_generate_daily_nlg(ctx["forecast"], ctx["feature_row"], risk_group,
+                                                  ctx["province"], ctx["model_used"])
+            except Exception as e:
+                print(f"[nlg-daily] all-groups failed ({risk_group}, {ctx.get('province')}): {type(e).__name__}: {e}")
+                status = "failed"
+            if status in counts:
+                counts[status] += 1
+    print(f"[nlg-daily] รอบนี้: สร้างใหม่ {counts['generated']}, มีอยู่แล้ว {counts['exists']}, "
+          f"ล้มเหลว {counts['failed']} ({len(contexts)} จังหวัด)")
+    return counts
 
 
 def start_local_daily_nlg(forecast, feature_row, risk_group, province, model_used, thai_now, date_thai):
@@ -2915,6 +3062,51 @@ def get_today_daily_nlg(risk_group, province, table="daily_nlg_log"):
         "used_fallback": row["used_fallback"],
         "generated_at_th": _daily_nlg_time_th(row.get("generated_at_utc")),
     }
+
+
+def _daily_summary_payload(risk_group, province):
+    """สรุปวันนี้ทั้งฉบับหลักและฉบับ local รูปแบบเดียวกันใน /api/forecast และ /api/forecast/daily_summary"""
+    return {
+        "daily_summary": get_today_daily_nlg(risk_group, province),
+        # ฉบับ local ไว้เทียบ (None ถ้าปิด NLG_COMPARE_LOCAL)
+        "daily_summary_local": (dict(get_today_daily_nlg(risk_group, province, table=NLG_LOCAL_TABLE),
+                                     model=LOCAL_LLM_MODEL)
+                                if NLG_COMPARE_LOCAL else None),
+    }
+
+
+def _daily_summary_missing(summary):
+    """True ถ้าเป็นข้อความรอของ get_today_daily_nlg() คือยังไม่มีแถว (แถวจริงมี used_fallback เป็น bool เสมอ)"""
+    return summary is None or summary.get("used_fallback") is None
+
+
+# context ล่าสุดของแต่ละจังหวัด (ค่าพยากรณ์ feature และโมเดลตัวแทน) ที่ /api/forecast เก็บไว้
+# ให้ /api/forecast/daily_summary สร้างสรุปวันนี้ต่อ มีเฉพาะรอบที่บันทึก log ได้ เพราะ get_forecast() ใส่ลง sink เฉพาะรอบนั้น
+_DAILY_NLG_CONTEXT = {}
+_DAILY_NLG_CONTEXT_LOCK = threading.Lock()
+DAILY_NLG_CONTEXT_MAX_AGE_S = 2 * 3600  # /api/forecast เขียนทับทุกครั้งที่เปิดหน้าเว็บ ถ้าเก่ากว่านี้ไม่ใช้
+
+
+def _remember_daily_nlg_context(ctx):
+    with _DAILY_NLG_CONTEXT_LOCK:
+        _DAILY_NLG_CONTEXT[ctx["province"]] = (time.monotonic(), ctx)
+
+
+def _recent_daily_nlg_context(province):
+    with _DAILY_NLG_CONTEXT_LOCK:
+        item = _DAILY_NLG_CONTEXT.get(province)
+    if item is None or time.monotonic() - item[0] > DAILY_NLG_CONTEXT_MAX_AGE_S:
+        return None
+    return item[1]
+
+
+def daily_summary_pending(nlg_sink, payload):
+    """หน้าเว็บควรเรียก /api/forecast/daily_summary ต่อไหม: รอบนี้สร้างสรุปได้ ถึงเวลาเริ่มแล้ว และยังขาดบางฉบับ"""
+    if not nlg_sink or get_thai_now().hour < DAILY_NLG_START_HOUR:
+        return False
+    if _daily_summary_missing(payload.get("daily_summary")):
+        return True
+    return bool(NLG_COMPARE_LOCAL) and _daily_summary_missing(payload.get("daily_summary_local"))
 
 
 MIN_LIVE_FOR_SUMMARY = 5
@@ -3143,7 +3335,10 @@ def build_live_feature_row(province):
     }
 
 
-def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
+def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป", nlg_sink=None):
+    """nlg_sink: list ถ้าส่งมา ข้อมูลสำหรับสรุปวันนี้จะถูกเก็บลง list นี้แทนการสร้างทันที
+    งานรายชั่วโมงสร้างครบทุกกลุ่มหลังพยากรณ์ครบทุกจังหวัด ส่วน /api/forecast เก็บไว้ให้ /api/forecast/daily_summary
+    สร้างต่อ หน้าเว็บจะได้ไม่ต้องรอโมเดลภาษา ถ้าไม่ส่งจะสร้างทันทีในคำขอนี้"""
     _t_req0 = time.perf_counter()
     # r2 กับ air4thai ใช้แค่ province ไม่ต้องรอ build_live_feature_row() ยิงไปก่อนเลย
     # พอโค้ดข้างล่างต้องใช้ ผลก็น่าจะเสร็จแล้ว
@@ -3232,7 +3427,11 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
     backfill_actuals(df_observed, province)
     if loggable:
         rep_model_used = forecast[REP_HORIZON_FOR_SHAP - 1]["model_used"]
-        maybe_generate_daily_nlg(forecast, X_now, risk_group, province, rep_model_used)
+        if nlg_sink is not None:
+            nlg_sink.append({"province": province, "forecast": forecast, "feature_row": X_now,
+                             "model_used": rep_model_used})
+        else:
+            maybe_generate_daily_nlg(forecast, X_now, risk_group, province, rep_model_used)
 
     best_time = find_best_time(forecast)
 
@@ -3323,11 +3522,7 @@ def get_forecast(province=DEFAULT_PROVINCE, risk_group="ทั่วไป"):
                 "neighbors_used": imputed_info["neighbors_used"],
             },
         },
-        "daily_summary": get_today_daily_nlg(risk_group, province),
-        # ฉบับ local ไว้เทียบ (None ถ้าปิด NLG_COMPARE_LOCAL)
-        "daily_summary_local": (dict(get_today_daily_nlg(risk_group, province, table=NLG_LOCAL_TABLE),
-                                     model=LOCAL_LLM_MODEL)
-                                if NLG_COMPARE_LOCAL else None),
+        **_daily_summary_payload(risk_group, province),
         "risk_group": risk_group,
         "risk_score_config": {
             "risk_group_offset": RISK_GROUP_THRESHOLD_OFFSET.get(risk_group, 0.0),
@@ -3381,12 +3576,19 @@ def log_target_latency(province, data_quality):
         pass  # telemetry ต้องไม่ทำให้งานรายชั่วโมงล้ม
 
 
+# นาทีของชั่วโมงที่งานรายชั่วโมงรัน ข้อมูล OpenAQ ของชั่วโมงล่าสุดมักยังไม่เข้าในครึ่งแรกของชั่วโมง
+# จาก log ความหน่วงจริง นาที 00-14 ยังไม่เข้าเกือบทุกครั้ง นาที 40-44 ยังไม่เข้าราว 3%
+SCHEDULER_MINUTE = 40
+
+
 def scheduled_forecast_job():
     summary = {"ok": 0, "stale": 0, "naive": 0, "imputed": 0, "input_fallback": 0, "failed": 0}
     prefetch_weather_all()
+    # สรุปวันนี้ทำหลังลูป การพยากรณ์และ push ของจังหวัดถัดไปจะได้ไม่ต้องรอโมเดลภาษา
+    nlg_sink = []
     for p in PROVINCE_REGISTRY:
         try:
-            result = get_forecast(province=p["province_en"])
+            result = get_forecast(province=p["province_en"], nlg_sink=nlg_sink)
             dq = result["data_quality"]
             log_target_latency(p["province_en"], dq)
             try:
@@ -3415,6 +3617,27 @@ def scheduled_forecast_job():
             print(f"[scheduler] auto forecast failed ({p['province_en']}): {e}")
         time.sleep(0.5)
     print(f"[scheduler] สรุปรอบนี้: {summary}")
+    try:
+        generate_daily_nlg_all_groups(nlg_sink)
+    except Exception as e:
+        print(f"[nlg-daily] all-groups step failed: {type(e).__name__}: {e}")
+
+
+def build_scheduler():
+    """สร้าง scheduler ของงานรายชั่วโมง (ยังไม่ start) รันทันทีหนึ่งรอบตอนเปิดแอป จากนั้นทุกชั่วโมงที่นาที SCHEDULER_MINUTE
+    coalesce: ถ้าพลาดหลายรอบ (เครื่องหลับ) รันแค่รอบเดียว, max_instances=1: รอบก่อนยังไม่จบก็ไม่ซ้อน"""
+    scheduler = BackgroundScheduler()
+    scheduler.add_job(
+        scheduled_forecast_job,
+        "cron",
+        minute=SCHEDULER_MINUTE,
+        id="hourly_forecast",
+        next_run_time=pd.Timestamp.now(),
+        coalesce=True,
+        max_instances=1,
+        misfire_grace_time=600,
+    )
+    return scheduler
 
 
 # ===== Flask routes =====
@@ -3495,7 +3718,9 @@ def api_auth_register():
         if get_user_by_email(email) is not None:
             return jsonify({"error": "อีเมลนี้ถูกใช้งานแล้ว"}), 409
 
-        user_id = create_user(email, generate_password_hash(password), risk_group, age, home_province)
+        # ระบุ scrypt เอง ไม่พึ่งค่าเริ่มต้นของ Werkzeug (บน 3.1 ได้ scrypt:32768:8:1)
+        # check_password_hash อ่านวิธีจาก prefix ของ hash เอง hash ที่สร้างไว้ก่อนจึงยังตรวจผ่าน
+        user_id = create_user(email, generate_password_hash(password, method="scrypt"), risk_group, age, home_province)
         session.clear()
         session.permanent = True
         session["user_id"] = user_id
@@ -3588,13 +3813,14 @@ def api_auth_update_profile():
             return jsonify({"error": "กรุณาเข้าสู่ระบบ"}), 401
 
         data = request.get_json(silent=True) or {}
-        email = str(data.get("email", current["email"])).strip().lower()
+        # อีเมลเป็นชื่อที่ใช้ล็อกอิน ระบบไม่มีการยืนยันอีเมลหรือกู้รหัสผ่าน ถ้าพิมพ์ผิดจะล็อกอินไม่ได้อีก
+        # จึงเปลี่ยนไม่ได้ ส่งอีเมลเดิมมาได้ (เทียบแบบไม่สนตัวพิมพ์และช่องว่าง) แต่ถ้าต่างจากเดิมตอบ 400
+        if "email" in data and str(data["email"]).strip().lower() != current["email"]:
+            return jsonify({"error": "เปลี่ยนอีเมลไม่ได้"}), 400
         risk_group = data.get("risk_group", current["risk_group"])
         age = data.get("age", current["age"])
         home_province = data.get("home_province", current["home_province"]) or None  # "" -> None (ล้างค่า)
 
-        if not _EMAIL_RE.match(email):
-            return jsonify({"error": "รูปแบบอีเมลไม่ถูกต้อง"}), 400
         if risk_group not in VALID_RISK_GROUPS:
             return jsonify({"error": "risk_group ไม่ถูกต้อง"}), 400
         if home_province is not None and home_province not in PROVINCES_BY_SLUG:
@@ -3607,11 +3833,7 @@ def api_auth_update_profile():
             if not 1 <= age <= 120:
                 return jsonify({"error": "age ต้องอยู่ระหว่าง 1-120"}), 400
 
-        existing = get_user_by_email(email)
-        if existing is not None and existing["id"] != session["user_id"]:
-            return jsonify({"error": "อีเมลนี้ถูกใช้งานแล้ว"}), 409
-
-        update_user_profile(session["user_id"], email, risk_group, age, home_province)
+        update_user_profile(session["user_id"], risk_group, age, home_province)
         old_home = current["home_province"]
         if old_home and home_province and home_province != old_home:
             move_push_subscriptions_with_home(session["user_id"], old_home, home_province)
@@ -3634,7 +3856,7 @@ def api_auth_change_password():
         if len(new_password) < MIN_PASSWORD_LENGTH:
             return jsonify({"error": f"รหัสผ่านใหม่ต้องมีอย่างน้อย {MIN_PASSWORD_LENGTH} ตัวอักษร"}), 400
 
-        update_user_password(user["id"], generate_password_hash(new_password))
+        update_user_password(user["id"], generate_password_hash(new_password, method="scrypt"))
         return jsonify({"ok": True}), 200
     except Exception as e:
         return _server_error(e)
@@ -4200,6 +4422,26 @@ def api_provinces_overview():
         """)
         current_by_province = {province: (recorded_at_utc, latest_pm25) for province, recorded_at_utc, latest_pm25 in cur.fetchall()}
 
+        # ค่าสูงสุดของรอบพยากรณ์ล่าสุดแต่ละจังหวัด ใช้ในการ์ดลอยบนแผนที่ นับเฉพาะชั่วโมงที่ยังไม่ถึง
+        # (รอบล่าสุดเริ่มนับจากเวลาของข้อมูลล่าสุด ซึ่งช้ากว่าเวลาจริง 1-3 ชม. ต้นรอบจึงเป็นอดีตไปแล้ว)
+        # เรียงตามเวลา ถ้าค่าเท่ากันได้ชั่วโมงที่มาถึงก่อน
+        cur.execute("""
+            SELECT pl.province, pl.target_time_utc, pl.predicted_pm25
+            FROM prediction_log pl
+            JOIN (SELECT province, MAX(predicted_at_utc) AS latest FROM prediction_log GROUP BY province) l
+              ON pl.province = l.province AND pl.predicted_at_utc = l.latest
+            ORDER BY pl.province, pl.target_time_utc
+        """)
+        now_utc = pd.Timestamp.now(tz="UTC")
+        peak_by_province = {}
+        for province, target_time_utc, predicted_pm25 in cur.fetchall():
+            target = pd.Timestamp(target_time_utc)
+            if target <= now_utc:
+                continue
+            best = peak_by_province.get(province)
+            if best is None or predicted_pm25 > best[1]:
+                peak_by_province[province] = (target, predicted_pm25)
+
         forecast_by_province = {}
         if horizon > 0:
             cur.execute("""
@@ -4226,6 +4468,7 @@ def api_provinces_overview():
                 "current_pm25": None, "current_status": None, "current_recorded_at_th": None, "current_source": None,
                 "forecast_pm25": None, "forecast_status": None,
                 "forecast_target_time_th": None, "forecast_model_used": None,
+                "peak_24h_pm25": None, "peak_24h_status": None, "peak_24h_time_th": None,
             }
             # ค่าตอนนี้บนหมุดใช้ Air4Thai ชุดเดียวกับการ์ด "PM2.5 ตอนนี้" (get_forecast/api_current_pm25) สองที่จะได้ตรงกัน
             # ถ้าใช้ latest_pm25 จาก notification_log (OpenAQ ของรอบพยากรณ์ล่าสุด) สีระดับจะไม่ตรงกับการ์ดบ่อย
@@ -4252,6 +4495,13 @@ def api_provinces_overview():
                 row["forecast_target_time_th"] = pd.Timestamp(target_time_utc).tz_convert("Asia/Bangkok").strftime("%Y-%m-%d %H:%M")
                 row["forecast_model_used"] = model_used
 
+            peak = peak_by_province.get(p["province_en"])
+            if peak is not None:
+                peak_time, peak_pm25 = peak
+                row["peak_24h_pm25"] = round(float(peak_pm25), 1)
+                row["peak_24h_status"] = pm25_status(peak_pm25)
+                row["peak_24h_time_th"] = peak_time.tz_convert("Asia/Bangkok").strftime("%Y-%m-%d %H:%M")
+
             results.append(row)
 
         return jsonify(results)
@@ -4263,13 +4513,37 @@ def api_provinces_overview():
 def api_forecast():
     try:
         province = resolve_province_from_request()
-        result = get_forecast(province, resolve_risk_group_from_session())
+        # ไม่สร้างสรุปวันนี้ในคำขอนี้ (รอโมเดลภาษานาน) เก็บ context ไว้ หน้าเว็บเรียก /api/forecast/daily_summary ต่อเอง
+        nlg_sink = []
+        result = get_forecast(province, resolve_risk_group_from_session(), nlg_sink=nlg_sink)
+        if nlg_sink:
+            _remember_daily_nlg_context(nlg_sink[0])
+        result["daily_summary_pending"] = daily_summary_pending(nlg_sink, result)
         log_target_latency(province, result["data_quality"])
         return jsonify(result)
     except InvalidRequestError as e:
         return jsonify({"error": str(e)}), 400
     except DataUnavailableError as e:
         return jsonify({"error": str(e), "data_unavailable": True}), 503
+    except Exception as e:
+        return _server_error(e)
+
+
+@app.route("/api/forecast/daily_summary", methods=["GET"])
+def api_forecast_daily_summary():
+    """สรุปวันนี้ของจังหวัดและกลุ่มเสี่ยงของผู้ใช้ ถ้ายังไม่มีจะสร้างก่อนตอบ (รอโมเดลภาษา)
+
+    ใช้ context ที่ /api/forecast เก็บไว้ ถ้าไม่มีหรือเก่าเกินจะไม่สร้าง คืนเท่าที่มีใน DB
+    (รอบที่ข้อมูลเก่าหรือเป็นค่าประมาณไม่มี context จึงไม่สร้างสรุปจากรอบนั้น)"""
+    try:
+        province = resolve_province_from_request()
+        risk_group = resolve_risk_group_from_session()
+        ctx = _recent_daily_nlg_context(province)
+        if ctx is not None:
+            maybe_generate_daily_nlg(ctx["forecast"], ctx["feature_row"], risk_group, province, ctx["model_used"])
+        return jsonify(_daily_summary_payload(risk_group, province))
+    except InvalidRequestError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         return _server_error(e)
 
@@ -4346,6 +4620,7 @@ def api_current_pm25():
 
 
 NOTIF_SCAN_WINDOW = 500
+
 
 # ระดับเปลี่ยน: กันไม่ให้ค่าที่แกว่งข้ามเส้นระหว่าง 2 ระดับไปมาทุกชั่วโมงเตือนซ้ำ
 # scheduler รันชั่วโมงละครั้ง นับเป็นแถวจึงเท่ากับนับชั่วโมง
@@ -5236,6 +5511,7 @@ def paired_model_summary(rows, province):
 
 
 @app.route("/api/comparison", methods=["GET"])
+@admin_required
 def api_comparison():
     try:
         province = resolve_province_from_request()
@@ -5341,6 +5617,7 @@ def api_comparison():
 
 
 @app.route("/api/comparison/overview", methods=["GET"])
+@admin_required
 def api_comparison_overview():
     try:
         province = resolve_province_from_request()
@@ -5487,16 +5764,9 @@ def api_comparison_overview():
 if __name__ == "__main__":
 
     if not DEBUG or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
-        scheduler = BackgroundScheduler()
-        scheduler.add_job(
-            scheduled_forecast_job,
-            "interval",
-            hours=1,
-            id="hourly_forecast",
-            next_run_time=pd.Timestamp.now(),
-        )
+        scheduler = build_scheduler()
         scheduler.start()
-        print("[scheduler] started - auto forecast every 1 hour")
+        print(f"[scheduler] started - auto forecast every hour at minute {SCHEDULER_MINUTE}")
         threading.Thread(target=warm_up_local_llm, name="local-llm-warmup", daemon=True).start()
 
     # ตั้ง PORT ผ่าน env var ได้ ใช้ตอนไล่ปัญหาแคช service worker บนมือถือ เปลี่ยน port ก็ได้ origin ใหม่ แคชใหม่

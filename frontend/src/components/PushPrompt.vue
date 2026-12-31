@@ -44,7 +44,7 @@ const provinceLabel = computed(() =>
   <div v-else-if="status === 'subscribed' && justEnabled" class="push-card push-card-active" role="status">
     <BellRing :size="20" :stroke-width="2" class="push-icon" aria-hidden="true" />
     <div class="push-text">
-      <p class="push-title">{{ t("เปิดอยู่ · เฝ้าจังหวัด{name}", { name: provinceLabel }) }}</p>
+      <p class="push-title">{{ t("เปิดอยู่ เฝ้าจังหวัด{name}", { name: provinceLabel }) }}</p>
       <p class="push-sub">
         {{ t("ปิดหรือจัดการได้ที่") }} <router-link to="/settings" class="push-link">{{ t("ตั้งค่า") }}</router-link>
       </p>
@@ -63,7 +63,7 @@ const provinceLabel = computed(() =>
     <BellOff :size="20" :stroke-width="2" class="push-icon" aria-hidden="true" />
     <div class="push-text">
       <p class="push-title">{{ t("การแจ้งเตือนถูกปิดไว้") }}</p>
-      <p class="push-sub">{{ t("ไปเปิดใน Settings ของอุปกรณ์ > การแจ้งเตือน ของแอปนี้") }}</p>
+      <p class="push-sub">{{ t("ไปเปิดในแอปการตั้งค่าของอุปกรณ์ > การแจ้งเตือน ของแอปนี้") }}</p>
     </div>
   </div>
 
